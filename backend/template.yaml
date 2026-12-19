@@ -1,0 +1,391 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Blanket Run Phase 2A AWS Backend Foundation (Scaffold Only).
+  Defines DynamoDB tables, API Gateway HTTP API, and runtime globals.
+  Business API Lambdas and Cognito authorization will be added in Phase 2B.
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - staging
+      - prod
+    Description: Deployment stage identifier.
+
+  MaxVolunteerActiveAssignments:
+    Type: Number
+    Default: 2
+    MinValue: 1
+    MaxValue: 10
+    Description: Maximum concurrent active pickups allowed per volunteer.
+
+  CorsAllowedOrigin:
+    Type: String
+    Default: http://localhost:5173
+    Description: Allowed frontend origin for API Gateway CORS.
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures:
+      - arm64
+    MemorySize: 256
+    Timeout: 10
+    Tracing: Active
+    Environment:
+      Variables:
+        NODE_OPTIONS: --enable-source-maps
+        ENVIRONMENT: !Ref Environment
+        AWS_NODEJS_CONNECTION_REUSE_ENABLED: '1'
+        INVENTORY_TABLE_NAME: !Ref InventoryTable
+        SHELTERS_TABLE_NAME: !Ref SheltersTable
+        PICKUPS_TABLE_NAME: !Ref PickupsTable
+        VOLUNTEERS_TABLE_NAME: !Ref VolunteersTable
+        ACTIVITIES_TABLE_NAME: !Ref ActivitiesTable
+        MAX_VOLUNTEER_ACTIVE_ASSIGNMENTS: !Ref MaxVolunteerActiveAssignments
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # API Gateway (HTTP API v2)
+  # Cognito JWT Authorizer will be attached in a subsequent auth stage.
+  # ---------------------------------------------------------------------------
+  BlanketRunHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: !Ref Environment
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref CorsAllowedOrigin
+        AllowHeaders:
+          - Authorization
+          - Content-Type
+          - Idempotency-Key
+        AllowMethods:
+          - GET
+          - POST
+          - PATCH
+          - OPTIONS
+        MaxAge: 600
+
+  # ---------------------------------------------------------------------------
+  # DynamoDB Table 1: BlanketRunInventory
+  # Composite key prevents duplicate hub + itemType records.
+  # ---------------------------------------------------------------------------
+  InventoryTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub BlanketRunInventory-${Environment}
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      AttributeDefinitions:
+        - AttributeName: hubId
+          AttributeType: S
+        - AttributeName: itemType
+          AttributeType: S
+        - AttributeName: inventoryId
+          AttributeType: S
+        - AttributeName: district
+          AttributeType: S
+        - AttributeName: hubItemKey
+          AttributeType: S
+      KeySchema:
+        - AttributeName: hubId
+          KeyType: HASH
+        - AttributeName: itemType
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI-ByInventoryId
+          KeySchema:
+            - AttributeName: inventoryId
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI-ByDistrict
+          KeySchema:
+            - AttributeName: district
+              KeyType: HASH
+            - AttributeName: hubItemKey
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      Tags:
+        - Key: Project
+          Value: BlanketRun
+        - Key: Environment
+          Value: !Ref Environment
+
+  # ---------------------------------------------------------------------------
+  # DynamoDB Table 2: BlanketRunShelters
+  # Tracks required, allocated, fulfilled, and outstanding demand atomically.
+  # ---------------------------------------------------------------------------
+  SheltersTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub BlanketRunShelters-${Environment}
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      AttributeDefinitions:
+        - AttributeName: shelterId
+          AttributeType: S
+        - AttributeName: status
+          AttributeType: S
+        - AttributeName: prioritySortKey
+          AttributeType: S
+        - AttributeName: district
+          AttributeType: S
+      KeySchema:
+        - AttributeName: shelterId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: GSI-ByStatusPriority
+          KeySchema:
+            - AttributeName: status
+              KeyType: HASH
+            - AttributeName: prioritySortKey
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI-ByDistrict
+          KeySchema:
+            - AttributeName: district
+              KeyType: HASH
+            - AttributeName: prioritySortKey
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      Tags:
+        - Key: Project
+          Value: BlanketRun
+        - Key: Environment
+          Value: !Ref Environment
+
+  # ---------------------------------------------------------------------------
+  # DynamoDB Table 3: BlanketRunPickups
+  # Stores pickup META items and atomic pickup code counter (COUNTER#PICKUP).
+  # Audit/activity events are decoupled into BlanketRunActivities.
+  # ---------------------------------------------------------------------------
+  PickupsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub BlanketRunPickups-${Environment}
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      AttributeDefinitions:
+        - AttributeName: pickupId
+          AttributeType: S
+        - AttributeName: recordKey
+          AttributeType: S
+        - AttributeName: status
+          AttributeType: S
+        - AttributeName: prioritySortKey
+          AttributeType: S
+        - AttributeName: assignedVolunteerId
+          AttributeType: S
+        - AttributeName: volunteerSortKey
+          AttributeType: S
+        - AttributeName: shelterId
+          AttributeType: S
+        - AttributeName: createdAt
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pickupId
+          KeyType: HASH
+        - AttributeName: recordKey
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI-ByStatusPriority
+          KeySchema:
+            - AttributeName: status
+              KeyType: HASH
+            - AttributeName: prioritySortKey
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI-ByVolunteer
+          KeySchema:
+            - AttributeName: assignedVolunteerId
+              KeyType: HASH
+            - AttributeName: volunteerSortKey
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI-ByShelter
+          KeySchema:
+            - AttributeName: shelterId
+              KeyType: HASH
+            - AttributeName: createdAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      Tags:
+        - Key: Project
+          Value: BlanketRun
+        - Key: Environment
+          Value: !Ref Environment
+
+  # ---------------------------------------------------------------------------
+  # DynamoDB Table 4: BlanketRunVolunteers
+  # Tracks availability, activeAssignments, maxActiveAssignments, completed count.
+  # ---------------------------------------------------------------------------
+  VolunteersTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub BlanketRunVolunteers-${Environment}
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      AttributeDefinitions:
+        - AttributeName: volunteerId
+          AttributeType: S
+        - AttributeName: availability
+          AttributeType: S
+        - AttributeName: workloadSortKey
+          AttributeType: S
+        - AttributeName: cognitoSub
+          AttributeType: S
+      KeySchema:
+        - AttributeName: volunteerId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: GSI-ByAvailability
+          KeySchema:
+            - AttributeName: availability
+              KeyType: HASH
+            - AttributeName: workloadSortKey
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI-ByCognitoSub
+          KeySchema:
+            - AttributeName: cognitoSub
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+      Tags:
+        - Key: Project
+          Value: BlanketRun
+        - Key: Environment
+          Value: !Ref Environment
+
+  # ---------------------------------------------------------------------------
+  # DynamoDB Table 5: BlanketRunActivities
+  # Dedicated audit trail for donations, shelters, pickups, and volunteers.
+  # ---------------------------------------------------------------------------
+  ActivitiesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub BlanketRunActivities-${Environment}
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      AttributeDefinitions:
+        - AttributeName: activityPartition
+          AttributeType: S
+        - AttributeName: activitySortKey
+          AttributeType: S
+        - AttributeName: entityKey
+          AttributeType: S
+      KeySchema:
+        - AttributeName: activityPartition
+          KeyType: HASH
+        - AttributeName: activitySortKey
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI-ByEntity
+          KeySchema:
+            - AttributeName: entityKey
+              KeyType: HASH
+            - AttributeName: activitySortKey
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      Tags:
+        - Key: Project
+          Value: BlanketRun
+        - Key: Environment
+          Value: !Ref Environment
+
+  # ---------------------------------------------------------------------------
+  # Placeholder Health Endpoint (No business APIs implemented in Phase 2A)
+  # ---------------------------------------------------------------------------
+  HealthFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/health.ts
+    Properties:
+      FunctionName: !Sub blanket-run-health-${Environment}
+      Handler: health.handler
+      CodeUri: .
+      Events:
+        GetHealth:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunHttpApi
+            Path: /health
+            Method: GET
+
+  HealthLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-health-${Environment}
+      RetentionInDays: 30
+
+Outputs:
+  HttpApiUrl:
+    Description: Base URL for the Blanket Run HTTP API
+    Value: !Sub https://${BlanketRunHttpApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}
+  InventoryTableName:
+    Value: !Ref InventoryTable
+  SheltersTableName:
+    Value: !Ref SheltersTable
+  PickupsTableName:
+    Value: !Ref PickupsTable
+  VolunteersTableName:
+    Value: !Ref VolunteersTable
+  ActivitiesTableName:
+    Value: !Ref ActivitiesTable

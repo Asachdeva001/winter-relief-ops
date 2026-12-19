@@ -1,0 +1,80 @@
+@import "tailwindcss";
+
+@theme {
+  --color-forest-950: #0e1d17;
+  --color-forest-900: #13261e;
+  --color-forest-800: #1b4332;
+  --color-forest-700: #23533e;
+  --color-forest-600: #2f6b51;
+  --color-forest-100: #e7f0eb;
+  --color-forest-50: #f3f7f4;
+
+  --color-amber-alert-700: #9a3d0c;
+  --color-amber-alert-600: #c85a17;
+  --color-amber-alert-500: #e06d22;
+  --color-amber-alert-200: #f3d0b5;
+  --color-amber-alert-100: #fcf0e6;
+  --color-amber-alert-50: #fef8f3;
+
+  --color-linen-50: #fbfaf7;
+  --color-linen-100: #f6f4ef;
+  --color-linen-200: #ece8e0;
+  --color-linen-300: #dfd9cd;
+  --color-linen-400: #c8c0b1;
+
+  --color-ink-900: #1c1f1d;
+  --color-ink-700: #3d433f;
+  --color-ink-500: #636b65;
+  --color-ink-400: #858c86;
+
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: var(--color-linen-100);
+    color: var(--color-ink-900);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    font-family: inherit;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom scrollbar for tables and sidebar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cfc8ba;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #b5ad9d;
+}

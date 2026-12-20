@@ -81,12 +81,14 @@ export function ActivitiesPage() {
       <Card>
         <CardHeader
           title="Audit Trail"
-          subtitle="Reverse-chronological records scoped by UTC date."
+          subtitle="Reverse-chronological records partitioned by UTC calendar day."
           action={
-            <label className="inline-flex items-center gap-2 text-xs font-medium text-ink-500">
-              <Calendar className="h-3.5 w-3.5 text-ink-400" />
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-ink-600">
+              <Calendar className="h-3.5 w-3.5 text-ink-400" aria-hidden="true" />
+              <span className="whitespace-nowrap">Date (UTC)</span>
               <input
                 type="date"
+                aria-label="Filter activities by UTC date"
                 value={activityDateFilter}
                 onChange={(e) => setActivityDateFilter(e.target.value)}
                 className="h-8 rounded-md border border-linen-300 bg-linen-50 px-2 text-xs font-medium text-ink-900 focus:border-forest-800 focus:outline-none"

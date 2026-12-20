@@ -118,11 +118,16 @@ export function InventoryPage({
         onSearchChange={setSearch}
         searchPlaceholder="Search collection point, address, or coordinator..."
       >
-        <div className="flex items-center rounded-lg border border-linen-300 bg-linen-50 p-0.5">
+        <div
+          role="group"
+          aria-label="Filter by item type"
+          className="flex items-center rounded-lg border border-linen-300 bg-linen-50 p-0.5"
+        >
           {(['All', 'Blanket', 'Jacket'] as const).map((type) => (
             <button
               key={type}
               type="button"
+              aria-pressed={itemFilter === type}
               onClick={() => setItemFilter(type)}
               className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                 itemFilter === type
@@ -293,12 +298,13 @@ export function InventoryPage({
                                 !item.hubId ||
                                 item.availableQuantity < 5
                               }
+                              aria-label={`Remove 5 ${item.itemType.toLowerCase()}s from ${item.collectionPointName}`}
                               title="Remove 5 units"
-                              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-ink-700 hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
+                              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-ink-700 hover:bg-white focus-visible:outline-2 focus-visible:outline-forest-800 disabled:cursor-not-allowed disabled:opacity-40"
                             >
                               <Minus className="h-3.5 w-3.5" />
                             </button>
-                            <span className="font-mono text-[11px] text-ink-500 px-1">
+                            <span className="font-mono text-[11px] text-ink-500 px-1" aria-hidden="true">
                               5
                             </span>
                             <button
@@ -314,8 +320,9 @@ export function InventoryPage({
                                 }
                               }}
                               disabled={mutating || !item.hubId}
+                              aria-label={`Add 5 ${item.itemType.toLowerCase()}s to ${item.collectionPointName}`}
                               title="Add 5 units"
-                              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-ink-700 hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
+                              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-ink-700 hover:bg-white focus-visible:outline-2 focus-visible:outline-forest-800 disabled:cursor-not-allowed disabled:opacity-40"
                             >
                               <Plus className="h-3.5 w-3.5" />
                             </button>

@@ -19,6 +19,7 @@ import {
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { EmptyState } from '../components/ui/EmptyState';
+import { Modal } from '../components/ui/Modal';
 import { SearchFilterBar } from '../components/ui/SearchFilterBar';
 import { ErrorPanel, LoadingPanel } from '../components/ui/StateBanner';
 import { useOperations } from '../context/useOperations';
@@ -54,6 +55,7 @@ export function PickupsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | PickupStatus>('All');
   const [claimingPickup, setClaimingPickup] = useState<Pickup | null>(null);
+  const [cancellingPickup, setCancellingPickup] = useState<Pickup | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
 
   const counts = useMemo(() => {
@@ -98,7 +100,11 @@ export function PickupsPage() {
   return (
     <div className="space-y-6">
       {/* Status filter pills */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div
+        role="group"
+        aria-label="Filter pickups by status"
+        className="flex flex-wrap items-center gap-2"
+      >
         {STATUS_TABS.map((status) => {
           const active = statusFilter === status;
           const isPendingHighlight = status === 'Pending' && counts[status] > 0;
@@ -106,6 +112,7 @@ export function PickupsPage() {
             <button
               key={status}
               type="button"
+              aria-pressed={active}
               onClick={() => setStatusFilter(status)}
               className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
                 active
@@ -299,9 +306,7 @@ export function PickupsPage() {
                               variant="ghost"
                               size="sm"
                               disabled={mutating}
-                              onClick={() =>
-                                void updatePickupStatus(pickup.id, 'Cancelled')
-                              }
+                              onClick={() => setCancellingPickup(pickup)}
                             >
                               Cancel
                             </Button>
@@ -388,10 +393,61 @@ export function PickupsPage() {
             pickup={claimingPickup}
             volunteers={state.volunteers}
             onClose={() => setClaimingPickup(null)}
-            onConfirm={(pickupId, volunteerId) => {
-              void claimPickup(pickupId, volunteerId);
-            }}
+            onConfirm={(pickupId, volunteerId) =>
+              claimPickup(pickupId, volunteerId)
+            }
           />
+
+          <Modal
+            open={Boolean(cancellingPickup)}
+            onClose={() => setCancellingPickup(null)}
+            title={
+              cancellingPickup
+                ? `Cancel Pickup ${cancellingPickup.code}?`
+                : 'Cancel Pickup'
+            }
+            description="Reserved inventory and allocated shelter demand will be restored automatically."
+          >
+            {cancellingPickup && (
+              <div className="space-y-4">
+                <p className="text-sm leading-relaxed text-ink-700">
+                  Cancel dispatch{' '}
+                  <span className="font-mono font-semibold text-ink-900">
+                    {cancellingPickup.code}
+                  </span>{' '}
+                  ({cancellingPickup.unitCount}{' '}
+                  {cancellingPickup.itemType.toLowerCase()}s from{' '}
+                  <span className="font-medium">
+                    {cancellingPickup.pickupLocation}
+                  </span>{' '}
+                  to{' '}
+                  <span className="font-medium">
+                    {cancellingPickup.destinationShelter}
+                  </span>
+                  )?
+                </p>
+                <div className="flex items-center justify-end gap-2 border-t border-linen-200 pt-4">
+                  <Button
+                    variant="secondary"
+                    onClick={() => setCancellingPickup(null)}
+                  >
+                    Keep Pickup
+                  </Button>
+                  <Button
+                    variant="urgent"
+                    disabled={mutating}
+                    onClick={async () => {
+                      const target = cancellingPickup;
+                      setCancellingPickup(null);
+                      await updatePickupStatus(target.id, 'Cancelled');
+                    }}
+                  >
+                    Confirm Cancellation
+                  </Button>
+                </div>
+              </div>
+            )}
+          </Modal>
 
           <CreatePickupModal
             open={showCreateModal}

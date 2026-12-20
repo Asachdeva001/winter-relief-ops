@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 
 export function Modal({
@@ -16,10 +16,25 @@ export function Modal({
   children: ReactNode;
   maxWidth?: string;
 }) {
+  const titleId = useId();
+  const descriptionId = useId();
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
   useEffect(() => {
     if (!open) return;
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    closeButtonRef.current?.focus();
+
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') onCloseRef.current();
     };
     document.addEventListener('keydown', onKeyDown);
     const previousOverflow = document.body.style.overflow;
@@ -27,8 +42,9 @@ export function Modal({
     return () => {
       document.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = previousOverflow;
+      previouslyFocused?.focus();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -37,9 +53,11 @@ export function Modal({
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="modal-title"
+      aria-labelledby={titleId}
+      aria-describedby={description ? descriptionId : undefined}
     >
       <div
+        aria-hidden="true"
         className="fixed inset-0 bg-[#0e1d17]/45 backdrop-blur-[1px]"
         onClick={onClose}
       />
@@ -49,20 +67,23 @@ export function Modal({
         <div className="flex items-start justify-between gap-4 border-b border-linen-200 px-5 py-4">
           <div>
             <h2
-              id="modal-title"
+              id={titleId}
               className="text-base font-semibold tracking-tight text-ink-900"
             >
               {title}
             </h2>
             {description && (
-              <p className="mt-0.5 text-xs text-ink-500">{description}</p>
+              <p id={descriptionId} className="mt-0.5 text-xs text-ink-500">
+                {description}
+              </p>
             )}
           </div>
           <button
+            ref={closeButtonRef}
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="cursor-pointer rounded-md p-1 text-ink-500 transition-colors hover:bg-linen-200/70 hover:text-ink-900"
+            className="cursor-pointer rounded-md p-1 text-ink-500 transition-colors hover:bg-linen-200/70 hover:text-ink-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest-800"
           >
             <X className="h-4 w-4" />
           </button>

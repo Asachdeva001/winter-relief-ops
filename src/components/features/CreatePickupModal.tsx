@@ -77,14 +77,37 @@ export function CreatePickupModal({
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (submitting) return;
+    const parsedBundles = Number.parseInt(bundleQuantity, 10);
+    const parsedUnits = Number.parseInt(unitCount, 10);
+    if (
+      !Number.isFinite(parsedBundles) ||
+      parsedBundles <= 0 ||
+      !Number.isFinite(parsedUnits) ||
+      parsedUnits <= 0
+    ) {
+      setError('Bundle quantity and total units must be positive whole numbers.');
+      return;
+    }
+    if (selectedItem && parsedUnits > selectedItem.availableQuantity) {
+      setError(
+        `Only ${selectedItem.availableQuantity} ${selectedItem.itemType.toLowerCase()}s are available at ${selectedItem.collectionPointName}.`,
+      );
+      return;
+    }
+    if (outstandingDemand !== null && parsedUnits > outstandingDemand) {
+      setError(
+        `Selected shelter only has ${outstandingDemand} unallocated ${selectedItem?.itemType.toLowerCase() ?? 'unit'}s remaining.`,
+      );
+      return;
+    }
     setSubmitting(true);
     try {
       const result = await onSubmit({
         inventoryItemId,
         shelterId,
         itemType: selectedItem?.itemType,
-        bundleQuantity: Number.parseInt(bundleQuantity, 10) || 0,
-        unitCount: Number.parseInt(unitCount, 10) || 0,
+        bundleQuantity: parsedBundles,
+        unitCount: parsedUnits,
         scheduledWindow,
         priority,
         notes,
@@ -112,7 +135,10 @@ export function CreatePickupModal({
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && (
-          <div className="rounded-lg border border-amber-alert-200 bg-amber-alert-50 px-3 py-2 text-xs font-medium text-amber-alert-700">
+          <div
+            role="alert"
+            className="rounded-lg border border-amber-alert-200 bg-amber-alert-50 px-3 py-2 text-xs font-medium text-amber-alert-700"
+          >
             {error}
           </div>
         )}

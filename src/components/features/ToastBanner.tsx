@@ -26,8 +26,8 @@ export function ToastBanner({
 
   return (
     <div
-      role="status"
-      aria-live="polite"
+      role={toast.tone === 'error' ? 'alert' : 'status'}
+      aria-live={toast.tone === 'error' ? 'assertive' : 'polite'}
       className="fixed right-4 bottom-4 z-[60] max-w-md sm:right-6 sm:bottom-6"
     >
       <div

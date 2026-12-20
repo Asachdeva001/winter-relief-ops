@@ -95,6 +95,9 @@ export function OperationsProvider({
     useState<string>(todayUtc);
 
   const fetchSeqRef = useRef(0);
+  const mutatingRef = useRef(false);
+  const loadingMorePickupsRef = useRef(false);
+  const loadingMoreActivitiesRef = useRef(false);
 
   useEffect(() => {
     if (!toast) return;
@@ -225,7 +228,8 @@ export function OperationsProvider({
   }, [user, loadSnapshot]);
 
   const loadMorePickups = useCallback(async () => {
-    if (!pickupsNextCursor) return;
+    if (!pickupsNextCursor || loadingMorePickupsRef.current) return;
+    loadingMorePickupsRef.current = true;
     try {
       const page = await api.getPickups({
         limit: 50,
@@ -247,11 +251,14 @@ export function OperationsProvider({
         'error',
         err instanceof ApiError ? err.message : 'Unable to load more pickups.',
       );
+    } finally {
+      loadingMorePickupsRef.current = false;
     }
   }, [api, pickupsNextCursor, notify]);
 
   const loadMoreActivities = useCallback(async () => {
-    if (!activitiesNextCursor) return;
+    if (!activitiesNextCursor || loadingMoreActivitiesRef.current) return;
+    loadingMoreActivitiesRef.current = true;
     try {
       const page = await api.getActivities({
         date: activityDateFilter,
@@ -276,6 +283,8 @@ export function OperationsProvider({
           ? err.message
           : 'Unable to load more activities.',
       );
+    } finally {
+      loadingMoreActivitiesRef.current = false;
     }
   }, [api, activitiesNextCursor, activityDateFilter, notify]);
 
@@ -284,9 +293,10 @@ export function OperationsProvider({
       fn: () => Promise<string>,
       refreshOnSuccess = true,
     ): Promise<AsyncActionResult> => {
-      if (mutating) {
+      if (mutatingRef.current) {
         return { ok: false, message: 'Another action is currently in progress.' };
       }
+      mutatingRef.current = true;
       setMutating(true);
       try {
         const message = await fn();
@@ -307,10 +317,11 @@ export function OperationsProvider({
         notify('error', message);
         return { ok: false, message, status };
       } finally {
+        mutatingRef.current = false;
         setMutating(false);
       }
     },
-    [mutating, refreshAll, notify],
+    [refreshAll, notify],
   );
 
   const addDonation = useCallback(

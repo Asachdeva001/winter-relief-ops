@@ -90,6 +90,7 @@ export function TopBar({
           size="md"
           onClick={onRefresh}
           disabled={loading}
+          aria-label="Refresh live data"
           title="Refresh from API"
           className="h-9 px-2.5"
         >

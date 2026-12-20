@@ -40,14 +40,24 @@ export function AddShelterRequestModal({
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (submitting) return;
+    const blankets = Number.parseInt(requiredBlankets, 10) || 0;
+    const jackets = Number.parseInt(requiredJackets, 10) || 0;
+    if (blankets < 0 || jackets < 0) {
+      setError('Required quantities cannot be negative.');
+      return;
+    }
+    if (blankets === 0 && jackets === 0) {
+      setError('Request at least one blanket or jacket.');
+      return;
+    }
     setSubmitting(true);
     try {
       const result = await onSubmit({
         shelterName,
         location,
         district,
-        requiredBlankets: Number.parseInt(requiredBlankets, 10) || 0,
-        requiredJackets: Number.parseInt(requiredJackets, 10) || 0,
+        requiredBlankets: blankets,
+        requiredJackets: jackets,
         priority,
         neededBy,
         capacityGuests: Number.parseInt(capacityGuests, 10) || 50,
@@ -80,7 +90,10 @@ export function AddShelterRequestModal({
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && (
-          <div className="rounded-lg border border-amber-alert-200 bg-amber-alert-50 px-3 py-2 text-xs font-medium text-amber-alert-700">
+          <div
+            role="alert"
+            className="rounded-lg border border-amber-alert-200 bg-amber-alert-50 px-3 py-2 text-xs font-medium text-amber-alert-700"
+          >
             {error}
           </div>
         )}

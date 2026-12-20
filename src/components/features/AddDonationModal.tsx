@@ -103,7 +103,10 @@ export function AddDonationModal({
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && (
-          <div className="rounded-lg border border-amber-alert-200 bg-amber-alert-50 px-3 py-2 text-xs font-medium text-amber-alert-700">
+          <div
+            role="alert"
+            className="rounded-lg border border-amber-alert-200 bg-amber-alert-50 px-3 py-2 text-xs font-medium text-amber-alert-700"
+          >
             {error}
           </div>
         )}
@@ -166,11 +169,12 @@ export function AddDonationModal({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <span className={labelClasses}>Item Type</span>
-            <div className="grid grid-cols-2 gap-2">
+            <div role="group" aria-label="Item type" className="grid grid-cols-2 gap-2">
               {(['Blanket', 'Jacket'] as ItemType[]).map((type) => (
                 <button
                   key={type}
                   type="button"
+                  aria-pressed={itemType === type}
                   onClick={() => setItemType(type)}
                   className={`h-9 cursor-pointer rounded-lg border text-sm font-medium transition-colors ${
                     itemType === type

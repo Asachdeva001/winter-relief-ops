@@ -126,11 +126,16 @@ export function VolunteersPage({
         onSearchChange={setSearch}
         searchPlaceholder="Search volunteer name, neighborhood, or vehicle..."
       >
-        <div className="flex flex-wrap items-center rounded-lg border border-linen-300 bg-linen-50 p-0.5">
+        <div
+          role="group"
+          aria-label="Filter by volunteer availability"
+          className="flex flex-wrap items-center rounded-lg border border-linen-300 bg-linen-50 p-0.5"
+        >
           {(['All', ...AVAILABILITY_OPTIONS] as const).map((status) => (
             <button
               key={status}
               type="button"
+              aria-pressed={availabilityFilter === status}
               onClick={() => setAvailabilityFilter(status)}
               className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                 availabilityFilter === status

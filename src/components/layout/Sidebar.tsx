@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import {
   Activity,
   Building2,
@@ -88,18 +89,29 @@ export function Sidebar({
     onCloseMobile();
   };
 
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onCloseMobile();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [mobileOpen, onCloseMobile]);
+
   const visibleItems = NAV_ITEMS.filter((item) => item.roles.includes(role));
 
   return (
     <>
       {mobileOpen && (
         <div
+          aria-hidden="true"
           className="fixed inset-0 z-40 bg-[#0e1d17]/50 backdrop-blur-[1px] lg:hidden"
           onClick={onCloseMobile}
         />
       )}
 
       <aside
+        aria-label="Sidebar navigation"
         className={`fixed inset-y-0 left-0 z-50 flex w-64 shrink-0 flex-col bg-forest-900 text-[#e7eee9] transition-transform duration-200 ease-out lg:static lg:translate-x-0 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
@@ -166,6 +178,7 @@ export function Sidebar({
               <button
                 key={item.id}
                 type="button"
+                aria-current={isActive ? 'page' : undefined}
                 onClick={() => handleSelect(item.id)}
                 className={`group flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
                   isActive

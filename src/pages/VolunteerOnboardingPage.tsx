@@ -74,7 +74,10 @@ export function VolunteerOnboardingPage({
           </p>
 
           {errorMessage && (
-            <div className="rounded-lg border border-amber-alert-200 bg-amber-alert-50 px-3 py-2 text-xs font-medium text-amber-alert-700">
+            <div
+              role="alert"
+              className="rounded-lg border border-amber-alert-200 bg-amber-alert-50 px-3 py-2 text-xs font-medium text-amber-alert-700"
+            >
               {errorMessage}
             </div>
           )}

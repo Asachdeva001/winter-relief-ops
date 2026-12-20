@@ -12,6 +12,7 @@ import {
 import { PriorityBadge, ShelterStatusBadge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card, CardHeader } from '../components/ui/Card';
+import { EmptyState } from '../components/ui/EmptyState';
 import { ProgressBar } from '../components/ui/ProgressBar';
 import { StatCard } from '../components/ui/StatCard';
 import { ErrorPanel, LoadingPanel } from '../components/ui/StateBanner';
@@ -151,7 +152,13 @@ export function OverviewPage({
               }
             />
             <div className="divide-y divide-linen-200">
-              {urgentShelters.map((shelter) => {
+              {urgentShelters.length === 0 ? (
+                <EmptyState
+                  title="No urgent shelter requests"
+                  description="All active requests are currently fulfilled or awaiting new submissions."
+                />
+              ) : (
+                urgentShelters.map((shelter) => {
                 const pct = getShelterFulfillmentPercent(shelter);
                 const remBlankets = Math.max(
                   0,
@@ -239,7 +246,8 @@ export function OverviewPage({
                     </div>
                   </div>
                 );
-              })}
+              })
+              )}
             </div>
           </Card>
 
@@ -404,34 +412,41 @@ export function OverviewPage({
               subtitle="Latest intake logs, pickup claims, and deliveries."
             />
             <div className="divide-y divide-linen-200">
-              {recentActivities.map((event) => {
-                const { Icon, cls } = activityIcon(event.type);
-                return (
-                  <div key={event.id} className="flex gap-3.5 px-5 py-3.5">
-                    <div
-                      className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${cls}`}
-                    >
-                      <Icon className="h-4 w-4" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <p className="text-sm font-medium text-ink-900">
-                          {event.title}
-                        </p>
-                        <span className="shrink-0 font-mono text-[11px] text-ink-400">
-                          {formatRelativeTime(event.timestamp)}
-                        </span>
+              {recentActivities.length === 0 ? (
+                <EmptyState
+                  title="No activity recorded today (UTC)"
+                  description="Operational actions performed today will appear here automatically."
+                />
+              ) : (
+                recentActivities.map((event) => {
+                  const { Icon, cls } = activityIcon(event.type);
+                  return (
+                    <div key={event.id} className="flex gap-3.5 px-5 py-3.5">
+                      <div
+                        className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${cls}`}
+                      >
+                        <Icon className="h-4 w-4" />
                       </div>
-                      <p className="mt-0.5 text-xs leading-relaxed text-ink-500">
-                        {event.description}
-                      </p>
-                      <p className="mt-1 text-[11px] font-medium text-ink-400">
-                        {event.actor}
-                      </p>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <p className="text-sm font-medium text-ink-900">
+                            {event.title}
+                          </p>
+                          <span className="shrink-0 font-mono text-[11px] text-ink-400">
+                            {formatRelativeTime(event.timestamp)}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-xs leading-relaxed text-ink-500">
+                          {event.description}
+                        </p>
+                        <p className="mt-1 text-[11px] font-medium text-ink-400">
+                          {event.actor}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })
+              )}
             </div>
           </Card>
         </div>

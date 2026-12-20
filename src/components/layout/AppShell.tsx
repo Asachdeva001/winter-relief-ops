@@ -31,6 +31,13 @@ export function AppShell({
 
   return (
     <div className="flex min-h-screen bg-linen-100 text-ink-900">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[70] focus:rounded-lg focus:bg-forest-900 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg focus:outline-2 focus:outline-offset-2 focus:outline-amber-alert-500"
+      >
+        Skip to main content
+      </a>
+
       <Sidebar
         activePage={activePage}
         onNavigate={onNavigate}
@@ -54,7 +61,11 @@ export function AppShell({
           onNavigateShelters={() => onNavigate('shelters')}
         />
 
-        <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 focus:outline-none sm:px-6 lg:px-8"
+        >
           {children}
         </main>
       </div>

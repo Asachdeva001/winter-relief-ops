@@ -24,7 +24,10 @@ export function ClaimPickupModal({
   pickup: Pickup | null;
   volunteers: Volunteer[];
   onClose: () => void;
-  onConfirm: (pickupId: string, volunteerId: string) => void;
+  onConfirm: (
+    pickupId: string,
+    volunteerId: string,
+  ) => Promise<{ ok: boolean; message: string }>;
 }) {
   const sortedVolunteers = useMemo(() => {
     const rank = (v: Volunteer) =>
@@ -41,6 +44,8 @@ export function ClaimPickupModal({
   }, [volunteers]);
 
   const [manualSelectedId, setManualSelectedId] = useState<string>('');
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const defaultSelectedId =
     sortedVolunteers.find((v) => isVolunteerEligible(v))?.id ?? '';
@@ -55,6 +60,7 @@ export function ClaimPickupModal({
 
   const handleClose = () => {
     setManualSelectedId('');
+    setError(null);
     onClose();
   };
 
@@ -68,6 +74,15 @@ export function ClaimPickupModal({
       description="Assign a volunteer to take ownership of this supply run."
     >
       <div className="space-y-4">
+        {error && (
+          <div
+            role="alert"
+            className="rounded-lg border border-amber-alert-200 bg-amber-alert-50 px-3 py-2 text-xs font-medium text-amber-alert-700"
+          >
+            {error}
+          </div>
+        )}
+
         {/* Route summary */}
         <div className="rounded-lg border border-linen-300 bg-linen-50 p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -184,18 +199,29 @@ export function ClaimPickupModal({
         </div>
 
         <div className="flex items-center justify-end gap-2 border-t border-linen-200 pt-4">
-          <Button variant="secondary" onClick={handleClose}>
+          <Button variant="secondary" onClick={handleClose} disabled={submitting}>
             Cancel
           </Button>
           <Button
             variant="primary"
-            disabled={!selectedId}
-            onClick={() => {
-              onConfirm(pickup.id, selectedId);
-              handleClose();
+            disabled={!selectedId || submitting}
+            onClick={async () => {
+              if (!selectedId || submitting) return;
+              setSubmitting(true);
+              setError(null);
+              try {
+                const result = await onConfirm(pickup.id, selectedId);
+                if (!result.ok) {
+                  setError(result.message);
+                  return;
+                }
+                handleClose();
+              } finally {
+                setSubmitting(false);
+              }
             }}
           >
-            Confirm Assignment
+            {submitting ? 'Assigning...' : 'Confirm Assignment'}
           </Button>
         </div>
       </div>

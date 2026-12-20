@@ -30,3 +30,34 @@ If you are developing a production application, we recommend enabling type-aware
 ```
 
 See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+
+## AWS Amplify Hosting
+
+Blanket Run ships a root-level [amplify.yml](./amplify.yml) targeting **Node.js 22**:
+- **Install:** `npm ci`
+- **Build:** `npm run build` (`tsc -b && vite build`)
+- **Output directory:** `dist`
+
+### Required Environment Variables
+
+Configure all seven variables in **Amplify Console → App settings → Environment variables** (do not commit a real `.env` file; see `.env.example` for placeholders):
+
+| Variable | Purpose |
+|---|---|
+| `VITE_AWS_REGION` | AWS region (e.g. `ap-south-1`) |
+| `VITE_COGNITO_USER_POOL_ID` | Cognito User Pool ID from backend stack outputs |
+| `VITE_COGNITO_USER_POOL_CLIENT_ID` | Public SPA Cognito App Client ID (no secret) |
+| `VITE_COGNITO_DOMAIN` | Cognito Hosted UI domain (without trailing slash) |
+| `VITE_COGNITO_REDIRECT_SIGN_IN` | Hosted Amplify HTTPS URL (must match `CognitoCallbackUrls` exactly) |
+| `VITE_COGNITO_REDIRECT_SIGN_OUT` | Hosted Amplify HTTPS URL (must match `CognitoLogoutUrls` exactly) |
+| `VITE_API_BASE_URL` | API Gateway HTTP API base URL from backend stack outputs |
+
+### SPA Rewrite Rule (Configure in Amplify Console)
+
+Amplify Hosting applies rewrites via **App settings → Rewrites and redirects** (not inside `amplify.yml`). Add this rule so client-side routes resolve to `/index.html` without intercepting static assets:
+
+- **Source address:** `</^[^.]+$|\.(?!(css|gif|ico|jpg|jpeg|js|mjs|png|svg|txt|webp|woff|woff2|ttf|json|xml|map|webmanifest)$)([^.]+$)/>`
+- **Target address:** `/index.html`
+- **Type:** `200 (Rewrite)`
+
+After Amplify assigns the HTTPS domain, update `CorsAllowedOrigin`, `CognitoCallbackUrls`, and `CognitoLogoutUrls` in the `backend/` SAM stack to match it.

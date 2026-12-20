@@ -1,28 +1,42 @@
 import {
+  Activity,
   Building2,
   LayoutDashboard,
+  LogOut,
   Package,
-  RotateCcw,
   Truck,
   Users,
   X,
 } from 'lucide-react';
+import type { UserRole } from '../../services/auth/amplifyAuth';
 import type { DashboardMetrics, PageId } from '../../types/domain';
 
 interface NavItem {
   id: PageId;
   label: string;
   icon: typeof LayoutDashboard;
+  roles: UserRole[];
   badge?: (metrics: DashboardMetrics) => { count: number; urgent?: boolean } | null;
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'inventory', label: 'Inventory', icon: Package },
+  {
+    id: 'overview',
+    label: 'Overview',
+    icon: LayoutDashboard,
+    roles: ['Coordinator'],
+  },
+  {
+    id: 'inventory',
+    label: 'Inventory',
+    icon: Package,
+    roles: ['Coordinator', 'Volunteer'],
+  },
   {
     id: 'shelters',
     label: 'Shelters',
     icon: Building2,
+    roles: ['Coordinator', 'Volunteer'],
     badge: (m) =>
       m.criticalShelterRequests > 0
         ? { count: m.criticalShelterRequests, urgent: true }
@@ -32,31 +46,49 @@ const NAV_ITEMS: NavItem[] = [
     id: 'pickups',
     label: 'Pickups',
     icon: Truck,
+    roles: ['Coordinator', 'Volunteer'],
     badge: (m) =>
       m.pendingPickups > 0 ? { count: m.pendingPickups, urgent: true } : null,
   },
-  { id: 'volunteers', label: 'Volunteers', icon: Users },
+  {
+    id: 'volunteers',
+    label: 'Volunteers',
+    icon: Users,
+    roles: ['Coordinator', 'Volunteer'],
+  },
+  {
+    id: 'activities',
+    label: 'Activities',
+    icon: Activity,
+    roles: ['Coordinator', 'Volunteer'],
+  },
 ];
 
 export function Sidebar({
   activePage,
   onNavigate,
   metrics,
+  role,
+  userName,
   mobileOpen,
   onCloseMobile,
-  onResetDemo,
+  onSignOut,
 }: {
   activePage: PageId;
   onNavigate: (page: PageId) => void;
   metrics: DashboardMetrics;
+  role: UserRole;
+  userName: string;
   mobileOpen: boolean;
   onCloseMobile: () => void;
-  onResetDemo: () => void;
+  onSignOut: () => void;
 }) {
   const handleSelect = (page: PageId) => {
     onNavigate(page);
     onCloseMobile();
   };
+
+  const visibleItems = NAV_ITEMS.filter((item) => item.roles.includes(role));
 
   return (
     <>
@@ -76,7 +108,9 @@ export function Sidebar({
         <div className="flex items-center justify-between border-b border-white/10 px-5 py-5">
           <button
             type="button"
-            onClick={() => handleSelect('overview')}
+            onClick={() =>
+              handleSelect(role === 'Coordinator' ? 'overview' : 'pickups')
+            }
             className="flex cursor-pointer items-center gap-3 text-left"
           >
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-alert-600 text-white shadow-inner">
@@ -119,10 +153,14 @@ export function Sidebar({
           <div className="mb-2 px-3 text-[10px] font-semibold tracking-[0.12em] text-[#7f9c8d] uppercase">
             Coordination
           </div>
-          {NAV_ITEMS.map((item) => {
+          {visibleItems.map((item) => {
             const Icon = item.icon;
             const isActive = activePage === item.id;
             const badge = item.badge?.(metrics);
+            const label =
+              item.id === 'volunteers' && role === 'Volunteer'
+                ? 'My Profile'
+                : item.label;
 
             return (
               <button
@@ -143,7 +181,7 @@ export function Sidebar({
                         : 'text-[#8ca999] group-hover:text-white'
                     }`}
                   />
-                  {item.label}
+                  {label}
                 </span>
                 {badge && (
                   <span
@@ -161,34 +199,35 @@ export function Sidebar({
           })}
         </nav>
 
-        {/* Bottom Shift / Phase Status */}
+        {/* Bottom Auth Identity & Sign Out */}
         <div className="border-t border-white/10 p-4 space-y-3">
           <div className="rounded-lg border border-white/10 bg-forest-950/60 p-3">
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-alert-200 uppercase tracking-wider">
-                <span className="h-1.5 w-1.5 rounded-full bg-amber-alert-500" />
-                Cold-Snap Mode
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate text-xs font-semibold text-white">
+                {userName}
               </span>
-              <span className="font-mono text-[11px] text-[#9eb5a8]">-6°C</span>
+              <span className="shrink-0 rounded bg-white/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-alert-200 uppercase">
+                {role}
+              </span>
             </div>
-            <p className="mt-1.5 text-xs leading-relaxed text-[#a8beb2]">
-              {metrics.availableVolunteers} volunteers ready across 5 hubs.
-              Overnight priority active.
+            <p className="mt-1.5 text-[11px] leading-relaxed text-[#a8beb2]">
+              {metrics.availableVolunteers} available volunteers ·{' '}
+              {metrics.pendingPickups} pending pickups
             </p>
           </div>
 
           <div className="flex items-center justify-between px-1">
             <span className="font-mono text-[10px] tracking-wider text-[#7f9c8d] uppercase">
-              Phase 1 · Mock Data
+              Cognito · API Live
             </span>
             <button
               type="button"
-              onClick={onResetDemo}
-              title="Reset mock dataset"
+              onClick={onSignOut}
+              title="Sign out"
               className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium text-[#9eb5a8] transition-colors hover:bg-white/10 hover:text-white"
             >
-              <RotateCcw className="h-3 w-3" />
-              Reset
+              <LogOut className="h-3 w-3" />
+              Sign out
             </button>
           </div>
         </div>

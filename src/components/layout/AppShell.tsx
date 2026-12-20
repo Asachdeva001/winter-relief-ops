@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import type { UserRole } from '../../services/auth/amplifyAuth';
 import type { DashboardMetrics, PageId } from '../../types/domain';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
@@ -7,15 +8,23 @@ export function AppShell({
   activePage,
   onNavigate,
   metrics,
+  role,
+  userName,
+  loading,
+  onRefresh,
   onQuickAddDonation,
-  onResetDemo,
+  onSignOut,
   children,
 }: {
   activePage: PageId;
   onNavigate: (page: PageId) => void;
   metrics: DashboardMetrics;
+  role: UserRole;
+  userName: string;
+  loading: boolean;
+  onRefresh: () => void;
   onQuickAddDonation: () => void;
-  onResetDemo: () => void;
+  onSignOut: () => void;
   children: ReactNode;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -26,9 +35,11 @@ export function AppShell({
         activePage={activePage}
         onNavigate={onNavigate}
         metrics={metrics}
+        role={role}
+        userName={userName}
         mobileOpen={mobileOpen}
         onCloseMobile={() => setMobileOpen(false)}
-        onResetDemo={onResetDemo}
+        onSignOut={onSignOut}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -36,6 +47,9 @@ export function AppShell({
           activePage={activePage}
           onOpenMobileMenu={() => setMobileOpen(true)}
           criticalCount={metrics.criticalShelterRequests}
+          isCoordinator={role === 'Coordinator'}
+          loading={loading}
+          onRefresh={onRefresh}
           onQuickAddDonation={onQuickAddDonation}
           onNavigateShelters={() => onNavigate('shelters')}
         />

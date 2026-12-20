@@ -10,7 +10,7 @@ import { Modal } from '../ui/Modal';
 
 function isVolunteerEligible(volunteer: Volunteer): boolean {
   return (
-    volunteer.availability !== 'Off Duty' &&
+    volunteer.availability === 'Available' &&
     volunteer.activeAssignments < MAX_ACTIVE_ASSIGNMENTS_PER_VOLUNTEER
   );
 }
@@ -126,8 +126,8 @@ export function ClaimPickupModal({
               const eligible = isVolunteerEligible(volunteer);
               const selected = eligible && selectedId === volunteer.id;
               const disabledReason =
-                volunteer.availability === 'Off Duty'
-                  ? 'Off Duty'
+                volunteer.availability !== 'Available'
+                  ? volunteer.availability
                   : volunteer.activeAssignments >=
                       MAX_ACTIVE_ASSIGNMENTS_PER_VOLUNTEER
                     ? `Limit reached (${volunteer.activeAssignments}/${MAX_ACTIVE_ASSIGNMENTS_PER_VOLUNTEER})`

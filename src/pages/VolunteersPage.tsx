@@ -5,6 +5,7 @@ import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { EmptyState } from '../components/ui/EmptyState';
 import { SearchFilterBar } from '../components/ui/SearchFilterBar';
+import { ErrorPanel, LoadingPanel } from '../components/ui/StateBanner';
 import { useOperations } from '../context/useOperations';
 import { getActivePickupsForVolunteer } from '../services/logisticsLogic';
 import { formatRelativeTime } from '../utils/time';
@@ -30,7 +31,17 @@ export function VolunteersPage({
 }: {
   onNavigate: (page: PageId) => void;
 }) {
-  const { state, metrics, updateVolunteerAvailability } = useOperations();
+  const {
+    state,
+    metrics,
+    isCoordinator,
+    currentVolunteer,
+    loading,
+    error,
+    mutating,
+    refreshAll,
+    updateVolunteerAvailability,
+  } = useOperations();
   const [search, setSearch] = useState('');
   const [availabilityFilter, setAvailabilityFilter] = useState<
     'All' | VolunteerAvailability
@@ -50,6 +61,20 @@ export function VolunteersPage({
       );
     });
   }, [state.volunteers, search, availabilityFilter]);
+
+  if (loading && state.volunteers.length === 0) {
+    return <LoadingPanel label="Loading volunteer data..." />;
+  }
+
+  if (error) {
+    return (
+      <ErrorPanel
+        title="Unable to load volunteers"
+        message={error}
+        onRetry={() => void refreshAll()}
+      />
+    );
+  }
 
   const onDeliveryCount = state.volunteers.filter(
     (v) => v.availability === 'On Delivery',
@@ -258,13 +283,18 @@ export function VolunteersPage({
                   <select
                     id={`avail-${volunteer.id}`}
                     value={volunteer.availability}
+                    disabled={
+                      mutating ||
+                      (!isCoordinator && volunteer.id !== currentVolunteer?.id)
+                    }
                     onChange={(e) =>
-                      updateVolunteerAvailability(
+                      void updateVolunteerAvailability(
                         volunteer.id,
                         e.target.value as VolunteerAvailability,
+                        volunteer.version,
                       )
                     }
-                    className="h-8 rounded-md border border-linen-300 bg-white px-2 text-xs font-medium text-ink-900 focus:border-forest-800 focus:outline-none"
+                    className="h-8 rounded-md border border-linen-300 bg-white px-2 text-xs font-medium text-ink-900 focus:border-forest-800 focus:outline-none disabled:opacity-50"
                   >
                     {AVAILABILITY_OPTIONS.map((option) => (
                       <option key={option} value={option}>

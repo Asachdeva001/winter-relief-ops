@@ -1,4 +1,4 @@
-import { Menu, Plus, Snowflake } from 'lucide-react';
+import { Menu, Plus, RefreshCw, Snowflake } from 'lucide-react';
 import type { PageId } from '../../types/domain';
 import { Button } from '../ui/Button';
 
@@ -23,18 +23,28 @@ const PAGE_META: Record<PageId, { title: string; subtitle: string }> = {
     title: 'Volunteer Roster',
     subtitle: 'View responder availability, active pickup runs, and completed deliveries.',
   },
+  activities: {
+    title: 'Activity Feed',
+    subtitle: 'Chronological audit trail of donations, requests, claims, and deliveries.',
+  },
 };
 
 export function TopBar({
   activePage,
   onOpenMobileMenu,
   criticalCount,
+  isCoordinator,
+  loading,
+  onRefresh,
   onQuickAddDonation,
   onNavigateShelters,
 }: {
   activePage: PageId;
   onOpenMobileMenu: () => void;
   criticalCount: number;
+  isCoordinator: boolean;
+  loading: boolean;
+  onRefresh: () => void;
   onQuickAddDonation: () => void;
   onNavigateShelters: () => void;
 }) {
@@ -62,7 +72,7 @@ export function TopBar({
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2.5">
+      <div className="flex shrink-0 items-center gap-2">
         {criticalCount > 0 && (
           <button
             type="button"
@@ -76,15 +86,28 @@ export function TopBar({
         )}
 
         <Button
-          variant="primary"
+          variant="secondary"
           size="md"
-          onClick={onQuickAddDonation}
-          className="h-9"
+          onClick={onRefresh}
+          disabled={loading}
+          title="Refresh from API"
+          className="h-9 px-2.5"
         >
-          <Plus className="h-4 w-4" />
-          <span className="hidden sm:inline">Log Donation</span>
-          <span className="sm:hidden">Log</span>
+          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
         </Button>
+
+        {isCoordinator && (
+          <Button
+            variant="primary"
+            size="md"
+            onClick={onQuickAddDonation}
+            className="h-9"
+          >
+            <Plus className="h-4 w-4" />
+            <span className="hidden sm:inline">Log Donation</span>
+            <span className="sm:hidden">Log</span>
+          </Button>
+        )}
       </div>
     </header>
   );

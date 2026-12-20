@@ -568,6 +568,51 @@ Resources:
       RetentionInDays: 30
 
   # ---------------------------------------------------------------------------
+  # Phase 2E — GET /pickups (Indexed pickup listing with role isolation)
+  # ---------------------------------------------------------------------------
+  ListPickupsFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/listPickups.ts
+    Properties:
+      FunctionName: !Sub blanket-run-list-pickups-${Environment}
+      Handler: listPickups.handler
+      CodeUri: .
+      Policies:
+        - Statement:
+            - Sid: PickupsQueryByStatusOrVolunteer
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !Sub ${PickupsTable.Arn}/index/GSI-ByStatusPriority
+                - !Sub ${PickupsTable.Arn}/index/GSI-ByVolunteer
+            - Sid: VolunteerSubLookup
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !Sub ${VolunteersTable.Arn}/index/GSI-ByCognitoSub
+      Events:
+        ListPickups:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunHttpApi
+            Path: /pickups
+            Method: GET
+
+  ListPickupsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-list-pickups-${Environment}
+      RetentionInDays: 30
+
+  # ---------------------------------------------------------------------------
   # Phase 2B — POST /pickups (Transactional pickup creation + idempotency)
   # ---------------------------------------------------------------------------
   CreatePickupFunction:

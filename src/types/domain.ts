@@ -3,7 +3,8 @@ export type PageId =
   | 'inventory'
   | 'shelters'
   | 'pickups'
-  | 'volunteers';
+  | 'volunteers'
+  | 'activities';
 
 export type ItemType = 'Blanket' | 'Jacket';
 
@@ -28,6 +29,8 @@ export type ActivityType =
   | 'donation'
   | 'pickup_claimed'
   | 'pickup_created'
+  | 'pickup_released'
+  | 'pickup_cancelled'
   | 'delivery_completed'
   | 'shelter_urgent'
   | 'status_update';
@@ -44,6 +47,7 @@ export type OperationErrorCode =
 
 export interface InventoryItem {
   id: string;
+  hubId?: string;
   collectionPointName: string;
   location: string;
   district: string;
@@ -63,8 +67,12 @@ export interface ShelterRequest {
   district: string;
   requiredBlankets: number;
   requiredJackets: number;
+  allocatedBlankets?: number;
+  allocatedJackets?: number;
   fulfilledBlankets: number;
   fulfilledJackets: number;
+  outstandingBlankets?: number;
+  outstandingJackets?: number;
   priority: PriorityLevel;
   status: ShelterRequestStatus;
   requestedAt: string; // ISO-8601 timestamp

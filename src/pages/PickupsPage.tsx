@@ -20,6 +20,7 @@ import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { EmptyState } from '../components/ui/EmptyState';
 import { SearchFilterBar } from '../components/ui/SearchFilterBar';
+import { ErrorPanel, LoadingPanel } from '../components/ui/StateBanner';
 import { useOperations } from '../context/useOperations';
 import { formatRelativeTime } from '../utils/time';
 import type { Pickup, PickupStatus } from '../types/domain';
@@ -36,7 +37,16 @@ const STATUS_TABS: Array<'All' | PickupStatus> = [
 export function PickupsPage() {
   const {
     state,
+    isCoordinator,
+    currentVolunteer,
+    loading,
+    error,
+    mutating,
+    pickupsNextCursor,
+    refreshAll,
+    loadMorePickups,
     claimPickup,
+    releasePickup,
     createPickup,
     updatePickupStatus,
   } = useOperations();
@@ -70,6 +80,20 @@ export function PickupsPage() {
       );
     });
   }, [state.pickups, search, statusFilter]);
+
+  if (loading && state.pickups.length === 0) {
+    return <LoadingPanel label="Loading pickup dispatches..." />;
+  }
+
+  if (error) {
+    return (
+      <ErrorPanel
+        title="Unable to load pickups"
+        message={error}
+        onRetry={() => void refreshAll()}
+      />
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -112,15 +136,17 @@ export function PickupsPage() {
         onSearchChange={setSearch}
         searchPlaceholder="Search dispatch code, hub, shelter, or volunteer..."
       >
-        <Button
-          variant="primary"
-          size="sm"
-          onClick={() => setShowCreateModal(true)}
-          className="h-9"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Schedule Pickup
-        </Button>
+        {isCoordinator && (
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => setShowCreateModal(true)}
+            className="h-9"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Schedule Pickup
+          </Button>
+        )}
       </SearchFilterBar>
 
       {/* Pickup list */}
@@ -256,58 +282,76 @@ export function PickupsPage() {
                           <Button
                             variant="urgent"
                             size="sm"
-                            onClick={() => setClaimingPickup(pickup)}
+                            disabled={mutating}
+                            onClick={() => {
+                              if (isCoordinator) {
+                                setClaimingPickup(pickup);
+                              } else {
+                                // Volunteers claim strictly as themselves (server resolves sub).
+                                void claimPickup(pickup.id);
+                              }
+                            }}
                           >
                             Claim Pickup
                           </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() =>
-                              updatePickupStatus(pickup.id, 'Cancelled')
-                            }
-                          >
-                            Cancel
-                          </Button>
+                          {isCoordinator && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={mutating}
+                              onClick={() =>
+                                void updatePickupStatus(pickup.id, 'Cancelled')
+                              }
+                            >
+                              Cancel
+                            </Button>
+                          )}
                         </>
                       )}
 
-                      {isClaimed && (
-                        <>
+                      {isClaimed &&
+                        (isCoordinator ||
+                          pickup.assignedVolunteerId ===
+                            currentVolunteer?.id) && (
+                          <>
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              disabled={mutating}
+                              onClick={() =>
+                                void updatePickupStatus(pickup.id, 'In Transit')
+                              }
+                            >
+                              <Truck className="h-3.5 w-3.5" />
+                              Start Transit
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              disabled={mutating}
+                              onClick={() => void releasePickup(pickup.id)}
+                            >
+                              Release
+                            </Button>
+                          </>
+                        )}
+
+                      {isInTransit &&
+                        (isCoordinator ||
+                          pickup.assignedVolunteerId ===
+                            currentVolunteer?.id) && (
                           <Button
                             variant="primary"
                             size="sm"
+                            disabled={mutating}
                             onClick={() =>
-                              updatePickupStatus(pickup.id, 'In Transit')
+                              void updatePickupStatus(pickup.id, 'Delivered')
                             }
                           >
-                            <Truck className="h-3.5 w-3.5" />
-                            Start Transit
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Mark Delivered
                           </Button>
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() =>
-                              updatePickupStatus(pickup.id, 'Pending')
-                            }
-                          >
-                            Release
-                          </Button>
-                        </>
-                      )}
-
-                      {isInTransit && (
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          onClick={() =>
-                            updatePickupStatus(pickup.id, 'Delivered')
-                          }
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          Mark Delivered
-                        </Button>
-                      )}
+                        )}
 
                       {(pickup.status === 'Delivered' ||
                         pickup.status === 'Cancelled') && (
@@ -326,21 +370,39 @@ export function PickupsPage() {
         </div>
       )}
 
-      <ClaimPickupModal
-        pickup={claimingPickup}
-        volunteers={state.volunteers}
-        onClose={() => setClaimingPickup(null)}
-        onConfirm={claimPickup}
-      />
+      {pickupsNextCursor && (
+        <div className="flex justify-center">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void loadMorePickups()}
+          >
+            Load more pickups
+          </Button>
+        </div>
+      )}
 
-      <CreatePickupModal
-        open={showCreateModal}
-        onClose={() => setShowCreateModal(false)}
-        inventory={state.inventory}
-        shelters={state.shelters}
-        pickups={state.pickups}
-        onSubmit={createPickup}
-      />
+      {isCoordinator && (
+        <>
+          <ClaimPickupModal
+            pickup={claimingPickup}
+            volunteers={state.volunteers}
+            onClose={() => setClaimingPickup(null)}
+            onConfirm={(pickupId, volunteerId) => {
+              void claimPickup(pickupId, volunteerId);
+            }}
+          />
+
+          <CreatePickupModal
+            open={showCreateModal}
+            onClose={() => setShowCreateModal(false)}
+            inventory={state.inventory}
+            shelters={state.shelters}
+            pickups={state.pickups}
+            onSubmit={createPickup}
+          />
+        </>
+      )}
     </div>
   );
 }

@@ -6,6 +6,7 @@ import { Card } from '../components/ui/Card';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ProgressBar } from '../components/ui/ProgressBar';
 import { SearchFilterBar } from '../components/ui/SearchFilterBar';
+import { ErrorPanel, LoadingPanel } from '../components/ui/StateBanner';
 import { useOperations } from '../context/useOperations';
 import { getUniqueDistricts } from '../services/logisticsLogic';
 import { formatRelativeTime } from '../utils/time';
@@ -18,7 +19,17 @@ export function InventoryPage({
 }: {
   onOpenAddDonation: () => void;
 }) {
-  const { state, metrics, hubSummaries, adjustStock } = useOperations();
+  const {
+    state,
+    metrics,
+    hubSummaries,
+    isCoordinator,
+    loading,
+    error,
+    mutating,
+    refreshAll,
+    adjustStock,
+  } = useOperations();
   const [search, setSearch] = useState('');
   const [itemFilter, setItemFilter] = useState<'All' | ItemType>('All');
   const [districtFilter, setDistrictFilter] = useState('All');
@@ -43,6 +54,20 @@ export function InventoryPage({
       );
     });
   }, [state.inventory, search, itemFilter, districtFilter, stockFilter]);
+
+  if (loading && state.inventory.length === 0) {
+    return <LoadingPanel label="Loading donation inventory..." />;
+  }
+
+  if (error) {
+    return (
+      <ErrorPanel
+        title="Unable to load inventory"
+        message={error}
+        onRetry={() => void refreshAll()}
+      />
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -135,10 +160,17 @@ export function InventoryPage({
           <option value="Healthy">Healthy (40+)</option>
         </select>
 
-        <Button variant="primary" size="sm" onClick={onOpenAddDonation} className="h-9">
-          <Plus className="h-3.5 w-3.5" />
-          Add Donation
-        </Button>
+        {isCoordinator && (
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={onOpenAddDonation}
+            className="h-9"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add Donation
+          </Button>
+        )}
       </SearchFilterBar>
 
       {/* Inventory table */}
@@ -173,7 +205,9 @@ export function InventoryPage({
                   <th className="px-3 py-3 text-right">Available</th>
                   <th className="px-3 py-3 text-right">Reserved</th>
                   <th className="px-3 py-3">Stock Health</th>
-                  <th className="px-5 py-3 text-right">Quick Adjust</th>
+                  {isCoordinator && (
+                    <th className="px-5 py-3 text-right">Quick Adjust</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-linen-200">
@@ -239,30 +273,55 @@ export function InventoryPage({
                           />
                         </div>
                       </td>
-                      <td className="px-5 py-3.5 text-right">
-                        <div className="inline-flex items-center gap-1 rounded-lg border border-linen-300 bg-linen-50 p-0.5">
-                          <button
-                            type="button"
-                            onClick={() => adjustStock(item.id, -5, item.version)}
-                            disabled={item.availableQuantity < 5}
-                            title="Remove 5 units"
-                            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-ink-700 hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
-                          >
-                            <Minus className="h-3.5 w-3.5" />
-                          </button>
-                          <span className="font-mono text-[11px] text-ink-500 px-1">
-                            5
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => adjustStock(item.id, 5, item.version)}
-                            title="Add 5 units"
-                            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-ink-700 hover:bg-white"
-                          >
-                            <Plus className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </td>
+                      {isCoordinator && (
+                        <td className="px-5 py-3.5 text-right">
+                          <div className="inline-flex items-center gap-1 rounded-lg border border-linen-300 bg-linen-50 p-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (item.hubId) {
+                                  void adjustStock(
+                                    item.hubId,
+                                    item.itemType,
+                                    -5,
+                                    item.version,
+                                  );
+                                }
+                              }}
+                              disabled={
+                                mutating ||
+                                !item.hubId ||
+                                item.availableQuantity < 5
+                              }
+                              title="Remove 5 units"
+                              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-ink-700 hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              <Minus className="h-3.5 w-3.5" />
+                            </button>
+                            <span className="font-mono text-[11px] text-ink-500 px-1">
+                              5
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (item.hubId) {
+                                  void adjustStock(
+                                    item.hubId,
+                                    item.itemType,
+                                    5,
+                                    item.version,
+                                  );
+                                }
+                              }}
+                              disabled={mutating || !item.hubId}
+                              title="Add 5 units"
+                              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-ink-700 hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}

@@ -14,6 +14,7 @@ import { Button } from '../components/ui/Button';
 import { Card, CardHeader } from '../components/ui/Card';
 import { ProgressBar } from '../components/ui/ProgressBar';
 import { StatCard } from '../components/ui/StatCard';
+import { ErrorPanel, LoadingPanel } from '../components/ui/StateBanner';
 import { useOperations } from '../context/useOperations';
 import {
   getShelterFulfillmentPercent,
@@ -62,7 +63,23 @@ export function OverviewPage({
 }: {
   onNavigate: (page: PageId) => void;
 }) {
-  const { state, metrics, hubSummaries } = useOperations();
+  const { state, metrics, hubSummaries, loading, error, refreshAll } =
+    useOperations();
+
+  if (loading && state.inventory.length === 0 && state.shelters.length === 0) {
+    return <LoadingPanel label="Loading operations overview..." />;
+  }
+
+  if (error) {
+    return (
+      <ErrorPanel
+        title="Unable to load overview"
+        message={error}
+        onRetry={() => void refreshAll()}
+      />
+    );
+  }
+
   const urgentShelters = getUrgentShelters(state.shelters).slice(0, 4);
   const recentActivities = state.activities.slice(0, 6);
   const pendingPickups = state.pickups

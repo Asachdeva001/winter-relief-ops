@@ -24,7 +24,9 @@ export function AddDonationModal({
   open: boolean;
   onClose: () => void;
   existingInventory: InventoryItem[];
-  onSubmit: (input: AddDonationInput) => { ok: boolean; message: string };
+  onSubmit: (
+    input: AddDonationInput,
+  ) => Promise<{ ok: boolean; message: string }>;
 }) {
   const knownHubs = getUniqueCollectionPoints(existingInventory);
   const [collectionPointName, setCollectionPointName] = useState(
@@ -43,6 +45,7 @@ export function AddDonationModal({
   );
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const handleHubChange = (value: string) => {
     setCollectionPointName(value);
@@ -56,33 +59,39 @@ export function AddDonationModal({
     }
   };
 
-  const handleSubmit = (event: FormEvent) => {
+  const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (submitting) return;
     const parsedQty = Number.parseInt(quantity, 10);
     if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
       setError('Enter a valid quantity greater than zero.');
       return;
     }
 
-    const result = onSubmit({
-      collectionPointName,
-      location,
-      district,
-      itemType,
-      quantity: parsedQty,
-      contactName,
-      notes,
-    });
+    setSubmitting(true);
+    try {
+      const result = await onSubmit({
+        collectionPointName,
+        location,
+        district,
+        itemType,
+        quantity: parsedQty,
+        contactName,
+        notes,
+      });
 
-    if (!result.ok) {
-      setError(result.message);
-      return;
+      if (!result.ok) {
+        setError(result.message);
+        return;
+      }
+
+      setError(null);
+      setNotes('');
+      setQuantity('25');
+      onClose();
+    } finally {
+      setSubmitting(false);
     }
-
-    setError(null);
-    setNotes('');
-    setQuantity('25');
-    onClose();
   };
 
   return (
@@ -224,8 +233,8 @@ export function AddDonationModal({
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" type="submit">
-            Add to Inventory
+          <Button variant="primary" type="submit" disabled={submitting}>
+            {submitting ? 'Saving...' : 'Add to Inventory'}
           </Button>
         </div>
       </form>

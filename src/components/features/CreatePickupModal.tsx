@@ -27,7 +27,9 @@ export function CreatePickupModal({
   inventory: InventoryItem[];
   shelters: ShelterRequest[];
   pickups: Pickup[];
-  onSubmit: (input: CreatePickupInput) => { ok: boolean; message: string };
+  onSubmit: (
+    input: CreatePickupInput,
+  ) => Promise<{ ok: boolean; message: string }>;
 }) {
   const availableItems = inventory.filter((i) => i.availableQuantity > 0);
   const openShelters = shelters.filter((s) => s.status !== 'Fulfilled');
@@ -42,6 +44,7 @@ export function CreatePickupModal({
   const [priority, setPriority] = useState<PriorityLevel>('High');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const inventoryItemId =
     manualInventoryId &&
@@ -58,34 +61,46 @@ export function CreatePickupModal({
   const selectedShelter = openShelters.find((s) => s.id === shelterId);
   const outstandingDemand =
     selectedItem && selectedShelter
-      ? getOutstandingShelterDemand(
-          selectedShelter,
-          pickups,
-          selectedItem.itemType,
-        )
+      ? selectedItem.itemType === 'Blanket' &&
+        selectedShelter.outstandingBlankets !== undefined
+        ? selectedShelter.outstandingBlankets
+        : selectedItem.itemType === 'Jacket' &&
+            selectedShelter.outstandingJackets !== undefined
+          ? selectedShelter.outstandingJackets
+          : getOutstandingShelterDemand(
+              selectedShelter,
+              pickups,
+              selectedItem.itemType,
+            )
       : null;
 
-  const handleSubmit = (event: FormEvent) => {
+  const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    const result = onSubmit({
-      inventoryItemId,
-      shelterId,
-      itemType: selectedItem?.itemType,
-      bundleQuantity: Number.parseInt(bundleQuantity, 10) || 0,
-      unitCount: Number.parseInt(unitCount, 10) || 0,
-      scheduledWindow,
-      priority,
-      notes,
-    });
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      const result = await onSubmit({
+        inventoryItemId,
+        shelterId,
+        itemType: selectedItem?.itemType,
+        bundleQuantity: Number.parseInt(bundleQuantity, 10) || 0,
+        unitCount: Number.parseInt(unitCount, 10) || 0,
+        scheduledWindow,
+        priority,
+        notes,
+      });
 
-    if (!result.ok) {
-      setError(result.message);
-      return;
+      if (!result.ok) {
+        setError(result.message);
+        return;
+      }
+
+      setError(null);
+      setNotes('');
+      onClose();
+    } finally {
+      setSubmitting(false);
     }
-
-    setError(null);
-    setNotes('');
-    onClose();
   };
 
   return (
@@ -244,9 +259,13 @@ export function CreatePickupModal({
           <Button
             variant="primary"
             type="submit"
-            disabled={availableItems.length === 0 || openShelters.length === 0}
+            disabled={
+              submitting ||
+              availableItems.length === 0 ||
+              openShelters.length === 0
+            }
           >
-            Queue Pickup
+            {submitting ? 'Queueing...' : 'Queue Pickup'}
           </Button>
         </div>
       </form>

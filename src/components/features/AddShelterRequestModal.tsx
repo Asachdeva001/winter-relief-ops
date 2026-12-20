@@ -20,7 +20,9 @@ export function AddShelterRequestModal({
 }: {
   open: boolean;
   onClose: () => void;
-  onSubmit: (input: AddShelterRequestInput) => { ok: boolean; message: string };
+  onSubmit: (
+    input: AddShelterRequestInput,
+  ) => Promise<{ ok: boolean; message: string }>;
 }) {
   const [shelterName, setShelterName] = useState('');
   const [location, setLocation] = useState('');
@@ -33,33 +35,40 @@ export function AddShelterRequestModal({
   const [contactPerson, setContactPerson] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = (event: FormEvent) => {
+  const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    const result = onSubmit({
-      shelterName,
-      location,
-      district,
-      requiredBlankets: Number.parseInt(requiredBlankets, 10) || 0,
-      requiredJackets: Number.parseInt(requiredJackets, 10) || 0,
-      priority,
-      neededBy,
-      capacityGuests: Number.parseInt(capacityGuests, 10) || 50,
-      contactPerson,
-      notes,
-    });
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      const result = await onSubmit({
+        shelterName,
+        location,
+        district,
+        requiredBlankets: Number.parseInt(requiredBlankets, 10) || 0,
+        requiredJackets: Number.parseInt(requiredJackets, 10) || 0,
+        priority,
+        neededBy,
+        capacityGuests: Number.parseInt(capacityGuests, 10) || 50,
+        contactPerson,
+        notes,
+      });
 
-    if (!result.ok) {
-      setError(result.message);
-      return;
+      if (!result.ok) {
+        setError(result.message);
+        return;
+      }
+
+      setError(null);
+      setShelterName('');
+      setLocation('');
+      setContactPerson('');
+      setNotes('');
+      onClose();
+    } finally {
+      setSubmitting(false);
     }
-
-    setError(null);
-    setShelterName('');
-    setLocation('');
-    setContactPerson('');
-    setNotes('');
-    onClose();
   };
 
   return (
@@ -232,8 +241,8 @@ export function AddShelterRequestModal({
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" type="submit">
-            Submit Request
+          <Button variant="primary" type="submit" disabled={submitting}>
+            {submitting ? 'Submitting...' : 'Submit Request'}
           </Button>
         </div>
       </form>

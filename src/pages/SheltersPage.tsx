@@ -7,6 +7,7 @@ import { Card } from '../components/ui/Card';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ProgressBar } from '../components/ui/ProgressBar';
 import { SearchFilterBar } from '../components/ui/SearchFilterBar';
+import { ErrorPanel, LoadingPanel } from '../components/ui/StateBanner';
 import { useOperations } from '../context/useOperations';
 import {
   getShelterFulfillmentPercent,
@@ -30,7 +31,16 @@ const PRIORITY_OPTIONS: PriorityLevel[] = [
 ];
 
 export function SheltersPage() {
-  const { state, addShelterRequest, updateShelterStatus } = useOperations();
+  const {
+    state,
+    isCoordinator,
+    loading,
+    error,
+    mutating,
+    refreshAll,
+    addShelterRequest,
+    updateShelterStatus,
+  } = useOperations();
   const [search, setSearch] = useState('');
   const [priorityFilter, setPriorityFilter] = useState<'All' | PriorityLevel>(
     'All',
@@ -59,6 +69,20 @@ export function SheltersPage() {
       );
     });
   }, [state.shelters, search, priorityFilter, statusFilter]);
+
+  if (loading && state.shelters.length === 0) {
+    return <LoadingPanel label="Loading shelter requirements..." />;
+  }
+
+  if (error) {
+    return (
+      <ErrorPanel
+        title="Unable to load shelters"
+        message={error}
+        onRetry={() => void refreshAll()}
+      />
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -99,15 +123,17 @@ export function SheltersPage() {
           ))}
         </select>
 
-        <Button
-          variant="primary"
-          size="sm"
-          onClick={() => setShowAddModal(true)}
-          className="h-9"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          New Request
-        </Button>
+        {isCoordinator && (
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => setShowAddModal(true)}
+            className="h-9"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            New Request
+          </Button>
+        )}
       </SearchFilterBar>
 
       {filteredShelters.length === 0 ? (
@@ -246,31 +272,45 @@ export function SheltersPage() {
                   <span className="tabular-nums text-xs font-medium text-ink-500">
                     {pct}% fulfilled
                   </span>
-                  <div className="flex items-center gap-2">
-                    <label
-                      htmlFor={`status-${shelter.id}`}
-                      className="text-[11px] font-medium text-ink-500"
-                    >
-                      Status
-                    </label>
-                    <select
-                      id={`status-${shelter.id}`}
-                      value={shelter.status}
-                      onChange={(e) =>
-                        updateShelterStatus(
-                          shelter.id,
-                          e.target.value as ShelterRequestStatus,
-                        )
-                      }
-                      className="h-8 rounded-md border border-linen-300 bg-white px-2 text-xs font-medium text-ink-900 focus:border-forest-800 focus:outline-none"
-                    >
-                      {STATUS_OPTIONS.map((status) => (
-                        <option key={status} value={status}>
-                          {status}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {isCoordinator && (
+                    <div className="flex items-center gap-2">
+                      <label
+                        htmlFor={`status-${shelter.id}`}
+                        className="text-[11px] font-medium text-ink-500"
+                      >
+                        Status
+                      </label>
+                      <select
+                        id={`status-${shelter.id}`}
+                        value={shelter.status}
+                        disabled={mutating}
+                        onChange={(e) =>
+                          void updateShelterStatus(
+                            shelter.id,
+                            e.target.value as ShelterRequestStatus,
+                            shelter.version,
+                          )
+                        }
+                        className="h-8 rounded-md border border-linen-300 bg-white px-2 text-xs font-medium text-ink-900 focus:border-forest-800 focus:outline-none disabled:opacity-50"
+                      >
+                        {STATUS_OPTIONS.map((status) => (
+                          <option
+                            key={status}
+                            value={status}
+                            disabled={
+                              status === 'Fulfilled' &&
+                              (shelter.fulfilledBlankets <
+                                shelter.requiredBlankets ||
+                                shelter.fulfilledJackets <
+                                  shelter.requiredJackets)
+                            }
+                          >
+                            {status}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
               </Card>
             );

@@ -420,6 +420,20 @@ export function validatePriorityParam(
   return trimmed;
 }
 
+export function validatePickupStatusParam(
+  raw: string | undefined,
+): PickupStatus | undefined {
+  if (!raw || !raw.trim()) return undefined;
+  const trimmed = raw.trim() as PickupStatus;
+  if (!PICKUP_STATUSES.has(trimmed)) {
+    throw new AppError(
+      'VALIDATION_ERROR',
+      'status must be one of: Pending, Claimed, In Transit, Delivered, Cancelled.',
+    );
+  }
+  return trimmed;
+}
+
 export function validateShelterStatusParam(
   raw: string | undefined,
 ): ShelterRequestStatus | undefined {

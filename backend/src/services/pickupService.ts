@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  QueryCommand,
   TransactWriteCommand,
   type DynamoDBDocumentClient,
 } from '@aws-sdk/lib-dynamodb';
@@ -37,9 +38,192 @@ import {
 } from '../lib/validation.js';
 import {
   ALLOWED_PICKUP_TRANSITIONS,
+  type PaginatedResult,
   type PickupMetaRecord,
   type PickupStatus,
 } from '../types/domain.js';
+import { decodeCursor, encodeCursor } from '../lib/http.js';
+
+export type PublicPickup = Omit<
+  PickupMetaRecord,
+  'recordKey' | 'prioritySortKey' | 'volunteerSortKey'
+>;
+
+export function toPublicPickup(pickup: PickupMetaRecord): PublicPickup {
+  const {
+    recordKey: _rk,
+    prioritySortKey: _psk,
+    volunteerSortKey: _vsk,
+    ...rest
+  } = pickup;
+  return rest;
+}
+
+const ALL_PICKUP_STATUSES: PickupStatus[] = [
+  'Pending',
+  'Claimed',
+  'In Transit',
+  'Delivered',
+  'Cancelled',
+];
+
+/**
+ * Lists pickups strictly via indexed DynamoDB queries (ZERO table scans).
+ * - Coordinator: queries GSI-ByStatusPriority for the requested status (or merges
+ *   all 5 status partitions sorted by priority when no status filter is passed).
+ * - Volunteer: sees ONLY their own assigned pickups (via GSI-ByVolunteer) PLUS
+ *   unassigned Pending pickups (via GSI-ByStatusPriority) so they can claim eligible runs.
+ *   Never leaks internal DynamoDB sort keys or other volunteers' assigned pickups.
+ */
+export async function listPickups(
+  ddb: DynamoDBDocumentClient,
+  env: BackendEnvConfig,
+  params: {
+    isCoordinator: boolean;
+    volunteerId?: string;
+    status?: PickupStatus;
+    limit: number;
+    cursor?: string;
+  },
+): Promise<PaginatedResult<PublicPickup>> {
+  const exclusiveStartKey = decodeCursor(params.cursor);
+
+  if (params.isCoordinator) {
+    if (params.status) {
+      const res = await ddb.send(
+        new QueryCommand({
+          TableName: env.pickupsTableName,
+          IndexName: 'GSI-ByStatusPriority',
+          KeyConditionExpression: '#status = :status',
+          ExpressionAttributeNames: { '#status': 'status' },
+          ExpressionAttributeValues: { ':status': params.status },
+          ScanIndexForward: true,
+          Limit: params.limit,
+          ...(exclusiveStartKey ? { ExclusiveStartKey: exclusiveStartKey } : {}),
+        }),
+      );
+      return {
+        items: ((res.Items ?? []) as PickupMetaRecord[])
+          .filter((i) => i.recordKey === 'META')
+          .map(toPublicPickup),
+        nextCursor: encodeCursor(res.LastEvaluatedKey),
+      };
+    }
+
+    // No status filter: query all 5 known status partitions in parallel (zero scan).
+    const responses = await Promise.all(
+      ALL_PICKUP_STATUSES.map((status) =>
+        ddb.send(
+          new QueryCommand({
+            TableName: env.pickupsTableName,
+            IndexName: 'GSI-ByStatusPriority',
+            KeyConditionExpression: '#status = :status',
+            ExpressionAttributeNames: { '#status': 'status' },
+            ExpressionAttributeValues: { ':status': status },
+            ScanIndexForward: true,
+          }),
+        ),
+      ),
+    );
+    const merged = responses
+      .flatMap((r) => (r.Items ?? []) as PickupMetaRecord[])
+      .filter((i) => i.recordKey === 'META')
+      .sort((a, b) => a.prioritySortKey.localeCompare(b.prioritySortKey));
+
+    const startOffset =
+      typeof exclusiveStartKey?.offset === 'number'
+        ? exclusiveStartKey.offset
+        : 0;
+    const slice = merged.slice(startOffset, startOffset + params.limit);
+    const nextOffset = startOffset + slice.length;
+
+    return {
+      items: slice.map(toPublicPickup),
+      nextCursor:
+        nextOffset < merged.length
+          ? encodeCursor({ offset: nextOffset })
+          : null,
+    };
+  }
+
+  // Volunteer view: strict isolation (own assignments + unassigned Pending queue).
+  const volunteerId = params.volunteerId;
+  if (!volunteerId) {
+    throw new AppError(
+      'NOT_FOUND',
+      'No volunteer profile is linked to this authenticated account.',
+    );
+  }
+
+  const shouldIncludePending =
+    !params.status || params.status === 'Pending';
+  const shouldIncludeOwn =
+    params.status !== 'Pending';
+
+  const queries: Promise<PickupMetaRecord[]>[] = [];
+
+  if (shouldIncludePending) {
+    queries.push(
+      ddb
+        .send(
+          new QueryCommand({
+            TableName: env.pickupsTableName,
+            IndexName: 'GSI-ByStatusPriority',
+            KeyConditionExpression: '#status = :status',
+            ExpressionAttributeNames: { '#status': 'status' },
+            ExpressionAttributeValues: { ':status': 'Pending' },
+            ScanIndexForward: true,
+          }),
+        )
+        .then((r) =>
+          ((r.Items ?? []) as PickupMetaRecord[]).filter(
+            (i) => i.recordKey === 'META' && !i.assignedVolunteerId,
+          ),
+        ),
+    );
+  }
+
+  if (shouldIncludeOwn) {
+    queries.push(
+      ddb
+        .send(
+          new QueryCommand({
+            TableName: env.pickupsTableName,
+            IndexName: 'GSI-ByVolunteer',
+            KeyConditionExpression: 'assignedVolunteerId = :volId',
+            ExpressionAttributeValues: { ':volId': volunteerId },
+          }),
+        )
+        .then((r) =>
+          ((r.Items ?? []) as PickupMetaRecord[]).filter(
+            (i) =>
+              i.recordKey === 'META' &&
+              (!params.status || i.status === params.status),
+          ),
+        ),
+    );
+  }
+
+  const batches = await Promise.all(queries);
+  const byId = new Map<string, PickupMetaRecord>();
+  for (const row of batches.flat()) {
+    byId.set(row.pickupId, row);
+  }
+  const merged = Array.from(byId.values()).sort((a, b) =>
+    a.prioritySortKey.localeCompare(b.prioritySortKey),
+  );
+
+  const startOffset =
+    typeof exclusiveStartKey?.offset === 'number' ? exclusiveStartKey.offset : 0;
+  const slice = merged.slice(startOffset, startOffset + params.limit);
+  const nextOffset = startOffset + slice.length;
+
+  return {
+    items: slice.map(toPublicPickup),
+    nextCursor:
+      nextOffset < merged.length ? encodeCursor({ offset: nextOffset }) : null,
+  };
+}
 
 export interface CreatePickupServiceResult {
   pickup: PickupMetaRecord;

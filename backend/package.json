@@ -12,13 +12,14 @@
     "sam:validate": "sam validate --region ap-south-1"
   },
   "dependencies": {
+    "@aws-sdk/client-cognito-identity-provider": "^3.1194.0",
     "@aws-sdk/client-dynamodb": "^3.900.0",
     "@aws-sdk/lib-dynamodb": "^3.900.0"
   },
   "devDependencies": {
     "@types/aws-lambda": "^8.10.147",
     "@types/node": "^22.10.0",
-    "esbuild": "^0.25.0",
+    "esbuild": "^0.28.0",
     "tsx": "^4.19.0",
     "typescript": "^5.7.2",
     "vitest": "^5.1.2"

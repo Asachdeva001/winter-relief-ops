@@ -25,7 +25,25 @@ Parameters:
   CorsAllowedOrigin:
     Type: String
     Default: http://localhost:5173
-    Description: Allowed frontend origin for API Gateway CORS.
+    Description: Allowed frontend origin for API Gateway CORS (never use wildcard in production).
+
+  CognitoCallbackUrls:
+    Type: CommaDelimitedList
+    Default: http://localhost:5173/auth/callback
+    Description: Allowed OAuth 2.0 callback URLs for the React SPA client.
+
+  CognitoLogoutUrls:
+    Type: CommaDelimitedList
+    Default: http://localhost:5173/
+    Description: Allowed OAuth 2.0 logout URLs for the React SPA client.
+
+  CognitoDomainPrefix:
+    Type: String
+    Default: ''
+    Description: Optional globally unique prefix for the Cognito Hosted UI domain.
+
+Conditions:
+  HasCognitoDomain: !Not [!Equals [!Ref CognitoDomainPrefix, '']]
 
 Globals:
   Function:
@@ -49,13 +67,182 @@ Globals:
 
 Resources:
   # ---------------------------------------------------------------------------
-  # API Gateway (HTTP API v2)
-  # Cognito JWT Authorizer will be attached in a subsequent auth stage.
+  # Amazon Cognito Authentication & Trusted Provisioning (Phase 2D / 2D.1)
+  # Public SPA App Client (no secret, Auth Code + PKCE only, no implicit grant).
+  # PostConfirmation trigger assigns Volunteer ONLY (never Coordinator).
+  # Cycle-free IAM DAG: Role -> Function -> UserPool -> (Permission + Policy).
+  # ---------------------------------------------------------------------------
+  PostConfirmationRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+
+  PostConfirmationFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/postConfirmation.ts
+    Properties:
+      FunctionName: !Sub blanket-run-post-confirmation-${Environment}
+      Handler: postConfirmation.handler
+      CodeUri: .
+      Role: !GetAtt PostConfirmationRole.Arn
+
+  PostConfirmationLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-post-confirmation-${Environment}
+      RetentionInDays: 30
+
+  BlanketRunUserPool:
+    Type: AWS::Cognito::UserPool
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      UserPoolName: !Sub blanket-run-users-${Environment}
+      UsernameAttributes:
+        - email
+      AutoVerifiedAttributes:
+        - email
+      UsernameConfiguration:
+        CaseSensitive: false
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: false
+      LambdaConfig:
+        PostConfirmation: !GetAtt PostConfirmationFunction.Arn
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 10
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          TemporaryPasswordValidityDays: 7
+      Schema:
+        - Name: email
+          AttributeDataType: String
+          Required: true
+          Mutable: false
+      UserAttributeUpdateSettings:
+        AttributesRequireVerificationBeforeUpdate:
+          - email
+      UserPoolTags:
+        Project: BlanketRun
+        Environment: !Ref Environment
+
+  PostConfirmationInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref PostConfirmationFunction
+      Principal: cognito-idp.amazonaws.com
+      SourceArn: !GetAtt BlanketRunUserPool.Arn
+
+  PostConfirmationCognitoPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: !Sub blanket-run-post-confirmation-add-volunteer-${Environment}
+      Roles:
+        - !Ref PostConfirmationRole
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AddConfirmedSignupToVolunteerGroupOnly
+            Effect: Allow
+            Action:
+              - cognito-idp:AdminAddUserToGroup
+            Resource: !GetAtt BlanketRunUserPool.Arn
+            Condition:
+              StringEquals:
+                aws:RequestedRegion: !Ref AWS::Region
+
+  BlanketRunSpaClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub blanket-run-spa-${Environment}
+      UserPoolId: !Ref BlanketRunUserPool
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows:
+        - code
+      AllowedOAuthScopes:
+        - openid
+        - email
+        - profile
+      CallbackURLs: !Ref CognitoCallbackUrls
+      LogoutURLs: !Ref CognitoLogoutUrls
+      SupportedIdentityProviders:
+        - COGNITO
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      AccessTokenValidity: 60
+      IdTokenValidity: 60
+      RefreshTokenValidity: 30
+      TokenValidityUnits:
+        AccessToken: minutes
+        IdToken: minutes
+        RefreshToken: days
+
+  BlanketRunUserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Condition: HasCognitoDomain
+    Properties:
+      Domain: !Ref CognitoDomainPrefix
+      UserPoolId: !Ref BlanketRunUserPool
+
+  CoordinatorGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: Coordinator
+      Description: Authorized operations coordinators (provisioned administratively only).
+      Precedence: 1
+      UserPoolId: !Ref BlanketRunUserPool
+
+  VolunteerGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: Volunteer
+      Description: Field volunteers eligible to claim and deliver assigned pickups.
+      Precedence: 10
+      UserPoolId: !Ref BlanketRunUserPool
+
+  # ---------------------------------------------------------------------------
+  # API Gateway (HTTP API v2) with Cognito JWT Authorizer as DEFAULT.
+  # Every route requires a valid Bearer JWT unless explicitly opted out (/health).
   # ---------------------------------------------------------------------------
   BlanketRunHttpApi:
     Type: AWS::Serverless::HttpApi
     Properties:
       StageName: !Ref Environment
+      Auth:
+        DefaultAuthorizer: CognitoJwtAuthorizer
+        Authorizers:
+          CognitoJwtAuthorizer:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${BlanketRunUserPool}
+              audience:
+                - !Ref BlanketRunSpaClient
       CorsConfiguration:
         AllowOrigins:
           - !Ref CorsAllowedOrigin
@@ -371,6 +558,8 @@ Resources:
             ApiId: !Ref BlanketRunHttpApi
             Path: /health
             Method: GET
+            Auth:
+              Authorizer: NONE
 
   HealthLogGroup:
     Type: AWS::Logs::LogGroup
@@ -468,6 +657,11 @@ Resources:
                 - dynamodb:GetItem
                 - dynamodb:UpdateItem
               Resource: !GetAtt VolunteersTable.Arn
+            - Sid: VolunteerLookupByCognitoSub
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !Sub ${VolunteersTable.Arn}/index/GSI-ByCognitoSub
             - Sid: ActivitiesAppend
               Effect: Allow
               Action:
@@ -781,6 +975,11 @@ Resources:
                 - dynamodb:GetItem
                 - dynamodb:UpdateItem
               Resource: !GetAtt VolunteersTable.Arn
+            - Sid: VolunteerLookupByCognitoSub
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !Sub ${VolunteersTable.Arn}/index/GSI-ByCognitoSub
             - Sid: ActivitiesAppend
               Effect: Allow
               Action:
@@ -841,6 +1040,11 @@ Resources:
                 - dynamodb:GetItem
                 - dynamodb:UpdateItem
               Resource: !GetAtt VolunteersTable.Arn
+            - Sid: VolunteerLookupByCognitoSub
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !Sub ${VolunteersTable.Arn}/index/GSI-ByCognitoSub
             - Sid: ActivitiesAppend
               Effect: Allow
               Action:
@@ -960,6 +1164,11 @@ Resources:
                 - dynamodb:GetItem
                 - dynamodb:UpdateItem
               Resource: !GetAtt VolunteersTable.Arn
+            - Sid: VolunteerLookupByCognitoSub
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !Sub ${VolunteersTable.Arn}/index/GSI-ByCognitoSub
             - Sid: ActivitiesAppend
               Effect: Allow
               Action:
@@ -977,6 +1186,55 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub /aws/lambda/blanket-run-update-volunteer-avail-${Environment}
+      RetentionInDays: 30
+
+  # ---------------------------------------------------------------------------
+  # Phase 2D.1 — POST /volunteers/onboard (Self-onboarding, Volunteer only)
+  # ---------------------------------------------------------------------------
+  OnboardVolunteerFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/onboardVolunteer.ts
+    Properties:
+      FunctionName: !Sub blanket-run-onboard-volunteer-${Environment}
+      Handler: onboardVolunteer.handler
+      CodeUri: .
+      Policies:
+        - Statement:
+            - Sid: VolunteerSubLookup
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !Sub ${VolunteersTable.Arn}/index/GSI-ByCognitoSub
+            - Sid: VolunteerCreateWithLock
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+              Resource: !GetAtt VolunteersTable.Arn
+            - Sid: ActivitiesAppend
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt ActivitiesTable.Arn
+      Events:
+        OnboardVolunteer:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunHttpApi
+            Path: /volunteers/onboard
+            Method: POST
+
+  OnboardVolunteerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-onboard-volunteer-${Environment}
       RetentionInDays: 30
 
   # ---------------------------------------------------------------------------
@@ -1078,6 +1336,22 @@ Outputs:
   HttpApiUrl:
     Description: Base URL for the Blanket Run HTTP API
     Value: !Sub https://${BlanketRunHttpApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}
+  UserPoolId:
+    Description: Cognito User Pool ID
+    Value: !Ref BlanketRunUserPool
+  UserPoolArn:
+    Description: Cognito User Pool ARN
+    Value: !GetAtt BlanketRunUserPool.Arn
+  UserPoolClientId:
+    Description: Public SPA Cognito App Client ID (no client secret)
+    Value: !Ref BlanketRunSpaClient
+  JwtIssuerUrl:
+    Description: Cognito JWT Issuer URL
+    Value: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${BlanketRunUserPool}
+  CognitoHostedDomain:
+    Condition: HasCognitoDomain
+    Description: Cognito Hosted UI domain
+    Value: !Sub https://${CognitoDomainPrefix}.auth.${AWS::Region}.amazoncognito.com
   InventoryTableName:
     Value: !Ref InventoryTable
   SheltersTableName:

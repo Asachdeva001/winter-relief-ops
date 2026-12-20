@@ -3,7 +3,7 @@ import type {
   APIGatewayProxyResultV2,
 } from 'aws-lambda';
 import { loadEnvConfig } from '../config/env.js';
-import { extractCallerContext } from '../lib/auth.js';
+import { assertCoordinator } from '../lib/auth.js';
 import { getDocumentClient } from '../lib/dynamodb.js';
 import { AppError } from '../lib/errors.js';
 import {
@@ -28,7 +28,7 @@ export async function handler(
 
   try {
     const env = loadEnvConfig();
-    const caller = extractCallerContext(event);
+    const caller = assertCoordinator(event);
     const hubId = validateSafeIdParam(event.pathParameters?.hubId, 'hubId');
     const itemType = validateItemType(event.pathParameters?.itemType);
     const body = parseJsonBody(event);

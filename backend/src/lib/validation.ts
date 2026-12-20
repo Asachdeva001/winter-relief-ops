@@ -5,6 +5,7 @@ import type {
   PickupStatus,
   PriorityLevel,
   ShelterRequestStatus,
+  VehicleType,
   VolunteerAvailability,
 } from '../types/domain.js';
 import { AppError } from './errors.js';
@@ -675,5 +676,41 @@ export function validateUpdateVolunteerAvailabilityInput(
   }
   const expectedVersion = readPositiveInteger(obj, 'expectedVersion', 1_000_000);
   return { availability: availabilityRaw, expectedVersion };
+}
+
+const VEHICLE_TYPES = new Set<VehicleType>([
+  'Sedan',
+  'SUV',
+  'Cargo Van',
+  'Hatchback',
+]);
+
+export interface OnboardVolunteerRequest {
+  name: string;
+  phone: string;
+  neighborhood: string;
+  vehicleType: VehicleType;
+}
+
+/**
+ * Validates only the minimum legitimate volunteer profile fields.
+ * Intentionally ignores any role, cognitoSub, volunteerId, email, actorId,
+ * actorName, availability, or workload fields supplied in the request body.
+ */
+export function validateOnboardVolunteerInput(
+  body: unknown,
+): OnboardVolunteerRequest {
+  const obj = asObject(body);
+  const name = readRequiredString(obj, 'name', 120);
+  const phone = readRequiredString(obj, 'phone', 40);
+  const neighborhood = readRequiredString(obj, 'neighborhood', 100);
+  const vehicleTypeRaw = readRequiredString(obj, 'vehicleType', 30) as VehicleType;
+  if (!VEHICLE_TYPES.has(vehicleTypeRaw)) {
+    throw new AppError(
+      'VALIDATION_ERROR',
+      'vehicleType must be one of: Sedan, SUV, Cargo Van, Hatchback.',
+    );
+  }
+  return { name, phone, neighborhood, vehicleType: vehicleTypeRaw };
 }
 

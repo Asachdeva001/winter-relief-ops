@@ -69,10 +69,10 @@ const T0 = `${DAY}T10:00:00.000Z`;
 
 const DISPATCHER: CallerContext = {
   isAuthenticated: true,
-  actorId: 'sub-dispatch',
-  actorName: 'Dispatch Lead',
-  cognitoSub: 'sub-dispatch',
-  roles: ['Dispatcher'],
+  actorId: 'sub-coord',
+  actorName: 'Coordinator Lead',
+  cognitoSub: 'sub-coord',
+  roles: ['Coordinator'],
 };
 
 describeLocal('Phase 2C — DynamoDB Local Complete Operations', () => {

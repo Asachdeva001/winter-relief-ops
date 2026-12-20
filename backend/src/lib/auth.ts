@@ -1,21 +1,16 @@
-import type {
-  APIGatewayProxyEventV2,
-} from 'aws-lambda';
+import type { APIGatewayProxyEventV2 } from 'aws-lambda';
 import { AppError } from './errors.js';
 
-export type UserRole =
-  | 'Admin'
-  | 'Dispatcher'
-  | 'HubCoordinator'
-  | 'ShelterCoordinator'
-  | 'Volunteer';
+export type UserRole = 'Coordinator' | 'Volunteer';
 
 export interface CallerContext {
   isAuthenticated: boolean;
   actorId: string;
   actorName: string;
   cognitoSub?: string;
+  email?: string;
   roles: UserRole[];
+  hasRoleConflict: boolean;
 }
 
 interface JwtAuthorizerShape {
@@ -26,14 +21,12 @@ interface JwtAuthorizerShape {
   };
 }
 
-const KNOWN_ROLES = new Set<UserRole>([
-  'Admin',
-  'Dispatcher',
-  'HubCoordinator',
-  'ShelterCoordinator',
-  'Volunteer',
-]);
+const KNOWN_ROLES = new Set<UserRole>(['Coordinator', 'Volunteer']);
 
+/**
+ * Parses Cognito `cognito:groups` strictly against known roles.
+ * Unknown groups or missing group claims yield an empty array (fail-closed).
+ */
 function parseGroups(raw: unknown): UserRole[] {
   if (!raw) return [];
   const list = Array.isArray(raw)
@@ -44,89 +37,163 @@ function parseGroups(raw: unknown): UserRole[] {
           .split(/[,\s]+/)
           .filter(Boolean)
       : [];
-  return list.filter((g): g is UserRole => KNOWN_ROLES.has(g as UserRole));
+  const matched = new Set<UserRole>();
+  for (const item of list) {
+    if (KNOWN_ROLES.has(item as UserRole)) {
+      matched.add(item as UserRole);
+    }
+  }
+  return Array.from(matched);
 }
 
 /**
- * Extracts caller identity exclusively from verified API Gateway JWT claims.
- * Never trusts actorId, actorName, or roles from request bodies or query strings.
- *
- * Authentication (401) vs Authorization (403):
- * - When Cognito is attached in Phase 2D, API Gateway populates `requestContext.authorizer.jwt.claims`.
- * - Until then, `isAuthenticated` is `false`; endpoints requiring ownership/identity
- *   reject with 401 UNAUTHENTICATED rather than silently falling back to a body field.
+ * Extracts caller identity exclusively from API Gateway's verified JWT authorizer claims.
+ * Never trusts actorId, actorName, role, or identity headers supplied by the client.
  */
-export function extractCallerContext(event: APIGatewayProxyEventV2): CallerContext {
+export function extractCallerContext(
+  event: APIGatewayProxyEventV2,
+): CallerContext {
   const ctx = event.requestContext as unknown as JwtAuthorizerShape | undefined;
   const claims = ctx?.authorizer?.jwt?.claims;
 
   if (!claims || typeof claims.sub !== 'string' || !claims.sub.trim()) {
     return {
       isAuthenticated: false,
-      actorId: 'unauthenticated-dev',
+      actorId: 'unauthenticated',
       actorName: 'Unauthenticated Caller',
       roles: [],
+      hasRoleConflict: false,
     };
   }
 
   const sub = claims.sub.trim();
+  const email =
+    typeof claims.email === 'string' && claims.email.trim()
+      ? claims.email.trim()
+      : undefined;
   const displayName =
-    (typeof claims.name === 'string' && claims.name.trim()) ||
-    (typeof claims.email === 'string' && claims.email.trim()) ||
-    sub;
+    (typeof claims.name === 'string' && claims.name.trim()) || email || sub;
+  const roles = parseGroups(claims['cognito:groups']);
+  const hasRoleConflict =
+    roles.includes('Coordinator') && roles.includes('Volunteer');
 
   return {
     isAuthenticated: true,
     actorId: sub,
     actorName: displayName,
     cognitoSub: sub,
-    roles: parseGroups(claims['cognito:groups']),
+    ...(email ? { email } : {}),
+    roles,
+    hasRoleConflict,
   };
 }
 
-export function assertAuthenticated(caller: CallerContext): void {
-  if (!caller.isAuthenticated || !caller.cognitoSub) {
+function resolveCaller(
+  input: APIGatewayProxyEventV2 | CallerContext,
+): CallerContext {
+  if ('isAuthenticated' in input && 'roles' in input) {
+    return input;
+  }
+  return extractCallerContext(input);
+}
+
+function assertNoRoleConflict(caller: CallerContext): void {
+  if (caller.hasRoleConflict) {
     throw new AppError(
-      'UNAUTHENTICATED',
-      'Authentication required. Verified JWT claims are missing.',
+      'FORBIDDEN',
+      'Conflicting role membership detected (Coordinator and Volunteer). Access is denied until administratively corrected.',
     );
   }
 }
 
 export function isCoordinator(caller: CallerContext): boolean {
   return (
-    caller.roles.includes('Admin') || caller.roles.includes('Dispatcher')
+    caller.isAuthenticated &&
+    !caller.hasRoleConflict &&
+    caller.roles.includes('Coordinator')
   );
 }
 
-export function assertCoordinator(caller: CallerContext): void {
-  assertAuthenticated(caller);
+export function isVolunteer(caller: CallerContext): boolean {
+  return (
+    caller.isAuthenticated &&
+    !caller.hasRoleConflict &&
+    caller.roles.includes('Volunteer')
+  );
+}
+
+export function assertAuthenticated(
+  input: APIGatewayProxyEventV2 | CallerContext,
+): CallerContext {
+  const caller = resolveCaller(input);
+  if (!caller.isAuthenticated || !caller.cognitoSub) {
+    throw new AppError(
+      'UNAUTHENTICATED',
+      'Authentication required. Missing verified identity.',
+    );
+  }
+  assertNoRoleConflict(caller);
+  return caller;
+}
+
+export function assertCoordinator(
+  input: APIGatewayProxyEventV2 | CallerContext,
+): CallerContext {
+  const caller = assertAuthenticated(input);
   if (!isCoordinator(caller)) {
     throw new AppError(
       'FORBIDDEN',
-      'Only Admin or Dispatcher roles are authorized to perform this action.',
+      'Coordinator role is required to perform this action.',
     );
   }
+  return caller;
+}
+
+export function assertVolunteer(
+  input: APIGatewayProxyEventV2 | CallerContext,
+): CallerContext {
+  const caller = assertAuthenticated(input);
+  if (!isVolunteer(caller)) {
+    throw new AppError(
+      'FORBIDDEN',
+      'Volunteer role is required to perform this action.',
+    );
+  }
+  return caller;
+}
+
+export function assertCoordinatorOrVolunteer(
+  input: APIGatewayProxyEventV2 | CallerContext,
+): CallerContext {
+  const caller = assertAuthenticated(input);
+  if (!isCoordinator(caller) && !isVolunteer(caller)) {
+    throw new AppError(
+      'FORBIDDEN',
+      'Coordinator or Volunteer role is required to access this resource.',
+    );
+  }
+  return caller;
 }
 
 /**
- * Ensures a volunteer may only update their own availability unless the caller
- * holds an Admin or Dispatcher role.
+ * Allows Coordinator access to any user's resource, or Volunteer access
+ * strictly to their own resource (verified via Cognito sub).
  */
 export function assertSelfOrCoordinator(
-  caller: CallerContext,
-  targetVolunteerCognitoSub: string | undefined,
-): void {
-  assertAuthenticated(caller);
-  if (isCoordinator(caller)) return;
+  input: APIGatewayProxyEventV2 | CallerContext,
+  resourceOwnerCognitoSub: string | undefined,
+): CallerContext {
+  const caller = assertAuthenticated(input);
+  if (isCoordinator(caller)) return caller;
   if (
-    targetVolunteerCognitoSub &&
-    caller.cognitoSub === targetVolunteerCognitoSub
+    isVolunteer(caller) &&
+    resourceOwnerCognitoSub &&
+    caller.cognitoSub === resourceOwnerCognitoSub
   ) {
-    return;
+    return caller;
   }
   throw new AppError(
     'FORBIDDEN',
-    'You are not authorized to modify another volunteer profile.',
+    'You are not authorized to access or modify another user resource.',
   );
 }

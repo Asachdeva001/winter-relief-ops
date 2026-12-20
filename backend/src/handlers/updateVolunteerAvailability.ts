@@ -17,7 +17,10 @@ import {
   validateSafeIdParam,
   validateUpdateVolunteerAvailabilityInput,
 } from '../lib/validation.js';
-import { updateVolunteerAvailability } from '../services/volunteerService.js';
+import {
+  toPublicVolunteer,
+  updateVolunteerAvailability,
+} from '../services/volunteerService.js';
 
 export async function handler(
   event: APIGatewayProxyEventV2,
@@ -66,7 +69,7 @@ export async function handler(
       version: volunteer.version,
     });
 
-    return jsonResponse(200, { volunteer });
+    return jsonResponse(200, { volunteer: toPublicVolunteer(volunteer) });
   } catch (err) {
     if (err instanceof AppError) {
       logger.warn('Availability update rejected', {

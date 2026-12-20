@@ -66,18 +66,20 @@ describe('Phase 2C — Auth, RBAC, Validation & Pagination (unit)', () => {
       /not authorized/,
     );
     expect(() => assertCoordinator(volCaller)).toThrowError(
-      /Admin or Dispatcher/,
+      /Coordinator role is required/,
     );
 
-    const dispatcher = extractCallerContext(
+    const coordinator = extractCallerContext(
       makeEvent({
-        sub: 'sub-disp-1',
-        email: 'dispatch@blanketrun.org',
-        'cognito:groups': '[Dispatcher]',
+        sub: 'sub-coord-1',
+        email: 'coord@blanketrun.org',
+        'cognito:groups': '[Coordinator]',
       }),
     );
-    expect(() => assertSelfOrCoordinator(dispatcher, 'sub-vol-2')).not.toThrow();
-    expect(() => assertCoordinator(dispatcher)).not.toThrow();
+    expect(() =>
+      assertSelfOrCoordinator(coordinator, 'sub-vol-2'),
+    ).not.toThrow();
+    expect(() => assertCoordinator(coordinator)).not.toThrow();
   });
 
   it('rejects manual fulfillment, allocated, and outstanding overrides in shelter PATCH', () => {

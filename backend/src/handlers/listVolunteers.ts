@@ -3,7 +3,9 @@ import type {
   APIGatewayProxyResultV2,
 } from 'aws-lambda';
 import { loadEnvConfig } from '../config/env.js';
+import { assertCoordinator } from '../lib/auth.js';
 import { getDocumentClient } from '../lib/dynamodb.js';
+import { toPublicVolunteer } from '../services/volunteerService.js';
 import { AppError } from '../lib/errors.js';
 import { errorResponse, jsonResponse } from '../lib/http.js';
 import { createLogger } from '../lib/logger.js';
@@ -18,12 +20,13 @@ export async function handler(
 
   try {
     const env = loadEnvConfig();
+    assertCoordinator(event);
     const availability = validateAvailabilityParam(
       event.queryStringParameters?.availability,
     );
 
     const items = await listVolunteers(getDocumentClient(), env, availability);
-    return jsonResponse(200, { items });
+    return jsonResponse(200, { items: items.map(toPublicVolunteer) });
   } catch (err) {
     if (err instanceof AppError) {
       logger.warn('Volunteer query rejected', {

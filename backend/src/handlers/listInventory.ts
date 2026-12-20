@@ -3,6 +3,7 @@ import type {
   APIGatewayProxyResultV2,
 } from 'aws-lambda';
 import { loadEnvConfig } from '../config/env.js';
+import { assertCoordinatorOrVolunteer } from '../lib/auth.js';
 import { getDocumentClient } from '../lib/dynamodb.js';
 import { AppError } from '../lib/errors.js';
 import { errorResponse, jsonResponse } from '../lib/http.js';
@@ -18,6 +19,7 @@ export async function handler(
 
   try {
     const env = loadEnvConfig();
+    assertCoordinatorOrVolunteer(event);
     const district = event.queryStringParameters?.district?.trim() || undefined;
     const itemTypeRaw = event.queryStringParameters?.itemType?.trim();
     const itemType = itemTypeRaw ? validateItemType(itemTypeRaw) : undefined;

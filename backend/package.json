@@ -1,18 +1,26 @@
 {
   "name": "blanket-run-backend",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
-  "description": "AWS SAM backend foundation for Blanket Run (Phase 2A scaffold)",
+  "description": "AWS SAM backend for Blanket Run (Phase 2B: Pickup creation & atomic claiming)",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit",
-    "sam:validate": "sam validate --lint"
+    "test": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration",
+    "sam:validate": "sam validate --region ap-south-1"
   },
-  "dependencies": {},
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.900.0",
+    "@aws-sdk/lib-dynamodb": "^3.900.0"
+  },
   "devDependencies": {
     "@types/aws-lambda": "^8.10.147",
     "@types/node": "^22.10.0",
-    "typescript": "^5.7.2"
+    "esbuild": "^0.25.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.2",
+    "vitest": "^5.1.2"
   }
 }

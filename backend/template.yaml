@@ -178,7 +178,7 @@ Resources:
 
   # ---------------------------------------------------------------------------
   # DynamoDB Table 3: BlanketRunPickups
-  # Stores pickup META items and atomic pickup code counter (COUNTER#PICKUP).
+  # Stores pickup META items, atomic COUNTER#PICKUP, and TTL'd IDEM# records.
   # Audit/activity events are decoupled into BlanketRunActivities.
   # ---------------------------------------------------------------------------
   PickupsTable:
@@ -194,6 +194,9 @@ Resources:
         SSEEnabled: true
       StreamSpecification:
         StreamViewType: NEW_AND_OLD_IMAGES
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
       AttributeDefinitions:
         - AttributeName: pickupId
           AttributeType: S
@@ -373,6 +376,115 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub /aws/lambda/blanket-run-health-${Environment}
+      RetentionInDays: 30
+
+  # ---------------------------------------------------------------------------
+  # Phase 2B — POST /pickups (Transactional pickup creation + idempotency)
+  # ---------------------------------------------------------------------------
+  CreatePickupFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/createPickup.ts
+    Properties:
+      FunctionName: !Sub blanket-run-create-pickup-${Environment}
+      Handler: createPickup.handler
+      CodeUri: .
+      Policies:
+        - Statement:
+            - Sid: InventoryReadReserve
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:UpdateItem
+              Resource:
+                - !GetAtt InventoryTable.Arn
+                - !Sub ${InventoryTable.Arn}/index/GSI-ByInventoryId
+            - Sid: ShelterReadAllocate
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt SheltersTable.Arn
+            - Sid: PickupsCreateCounterIdempotency
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt PickupsTable.Arn
+            - Sid: ActivitiesAppend
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt ActivitiesTable.Arn
+      Events:
+        CreatePickup:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunHttpApi
+            Path: /pickups
+            Method: POST
+
+  CreatePickupLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-create-pickup-${Environment}
+      RetentionInDays: 30
+
+  # ---------------------------------------------------------------------------
+  # Phase 2B — POST /pickups/{pickupId}/claim (Atomic pickup claiming)
+  # ---------------------------------------------------------------------------
+  ClaimPickupFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/claimPickup.ts
+    Properties:
+      FunctionName: !Sub blanket-run-claim-pickup-${Environment}
+      Handler: claimPickup.handler
+      CodeUri: .
+      Policies:
+        - Statement:
+            - Sid: PickupReadAssign
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt PickupsTable.Arn
+            - Sid: VolunteerReadIncrementWorkload
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt VolunteersTable.Arn
+            - Sid: ActivitiesAppend
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt ActivitiesTable.Arn
+      Events:
+        ClaimPickup:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunHttpApi
+            Path: /pickups/{pickupId}/claim
+            Method: POST
+
+  ClaimPickupLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-claim-pickup-${Environment}
       RetentionInDays: 30
 
 Outputs:

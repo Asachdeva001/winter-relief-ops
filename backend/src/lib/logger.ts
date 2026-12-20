@@ -5,6 +5,7 @@ export type LogLevel = 'INFO' | 'WARN' | 'ERROR';
 export interface LogContext {
   service: string;
   requestId?: string;
+  traceId?: string;
 }
 
 export interface Logger {
@@ -15,12 +16,32 @@ export interface Logger {
 
 const REDACTED_KEYS = new Set([
   'authorization',
+  'cookie',
+  'set-cookie',
   'secretaccesskey',
   'accesskeyid',
   'sessiontoken',
   'password',
   'token',
+  'idtoken',
+  'accesstoken',
+  'refreshtoken',
+  'email',
+  'phone',
+  'cognitosub',
 ]);
+
+/**
+ * Extracts only the `Root=...` X-Ray trace identifier from `_X_AMZN_TRACE_ID`
+ * for safe correlation between CloudWatch Logs and AWS X-Ray traces.
+ */
+export function extractTraceId(
+  envValue: string | undefined = process.env._X_AMZN_TRACE_ID,
+): string | undefined {
+  if (!envValue) return undefined;
+  const match = envValue.match(/(?:^|;)Root=([0-9A-Za-z-]+)(?:;|$)/);
+  return match?.[1];
+}
 
 function sanitizeMeta(
   meta: Record<string, unknown> | undefined,
@@ -40,6 +61,7 @@ function sanitizeMeta(
 }
 
 export function createLogger(context: LogContext): Logger {
+  const traceId = context.traceId ?? extractTraceId();
   const emit = (
     level: LogLevel,
     message: string,
@@ -50,6 +72,7 @@ export function createLogger(context: LogContext): Logger {
       timestamp: nowIso(),
       service: context.service,
       requestId: context.requestId,
+      ...(traceId ? { traceId } : {}),
       message,
       ...(meta ? { meta: sanitizeMeta(meta) } : {}),
     };

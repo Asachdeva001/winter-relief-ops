@@ -86,3 +86,11 @@ Availability is separated from claimed workload:
 - **Callback URLs:** `CognitoCallbackUrls` and `CognitoLogoutUrls` now both default to `http://localhost:5173/`, matching `.env.example` (`VITE_COGNITO_REDIRECT_SIGN_IN` / `VITE_COGNITO_REDIRECT_SIGN_OUT`). Update them to your Amplify HTTPS URL once the frontend is hosted.
 - **API Gateway throttling:** `BlanketRunHttpApi` configures `DefaultRouteSettings` with `ThrottlingRateLimit: 50` req/s and `ThrottlingBurstLimit: 100`.
 - **Lambda bundling (`esbuild`):** SAM's `NodejsNpmEsbuildBuilder` emits standalone CommonJS `.js` bundles without copying `backend/package.json` (`"type": "module"`), so Node.js 22 loads them as CJS cleanly.
+
+## Observability, Alerts & Operational Runbook (Phase 3.3 / 3.3.2)
+- **CloudWatch Dashboard:** `BlanketRun-${Environment}-Operations` (**39 metric refs / 35 unique base metrics**, within the 50-metric AWS free-tier cap; covers API Gateway HTTP API, region-wide Lambda aggregates, and all 5 DynamoDB tables).
+- **CloudWatch Alarms (8 alarms, 10 underlying standard-resolution metrics — within the 10-metric free-tier cap):** `api-5xx`, `api-latency-p95`, `lambda-errors`, `lambda-throttles`, `lambda-duration-max`, `dynamodb-read-throttles` (`Pickups` + `Inventory`), `dynamodb-write-throttles` (`Pickups` + `Inventory`), `dynamodb-system-errors` (`Pickups`). *Lambda alarms are account/region-wide (`ap-south-1`).*
+- **API Gateway Access Logs:** `/aws/apigateway/blanket-run-${Environment}/access` (`30d` retention, privacy-minimized JSON — excludes `integrationErrorMessage`, `Authorization`, cookies, request/response bodies, IPs, and PII).
+- **SNS Alerts:** `blanket-run-${Environment}-alerts` (default SNS encryption at rest for CloudWatch compatibility). Pass optional `AlertEmailAddress=<email>` via `--parameter-overrides` at deploy time (`NoEcho: true`, never committed), then confirm the inbox link.
+- **AWS Cost Budget (separate account-level template):** [monitoring/budget-template.yaml](./monitoring/budget-template.yaml) deploys a `$5/month` USD cost budget (`80%` actual, `100%` actual, `100%` forecasted) independently of the application SAM stack.
+- **Operations Runbook:** [../docs/operations-runbook.md](../docs/operations-runbook.md).

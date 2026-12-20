@@ -44,8 +44,17 @@ Parameters:
     ConstraintDescription: Must be empty or 1-63 lowercase alphanumeric characters and hyphens (no leading/trailing hyphen, and cannot contain "aws", "amazon", or "cognito").
     Description: Globally unique prefix for the Cognito Hosted UI domain. Required for SPA sign-in (VITE_COGNITO_DOMAIN); leave empty only if Hosted UI is provisioned separately.
 
+  AlertEmailAddress:
+    Type: String
+    Default: ''
+    NoEcho: true
+    AllowedPattern: '^$|^[^\s@]+@[^\s@]+\.[^\s@]+$'
+    ConstraintDescription: Must be empty or a valid email address supplied at deploy time (never commit personal emails).
+    Description: Optional email address for CloudWatch alarm notifications via SNS (requires inbox confirmation).
+
 Conditions:
   HasCognitoDomain: !Not [!Equals [!Ref CognitoDomainPrefix, '']]
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmailAddress, '']]
 
 Globals:
   Function:
@@ -232,11 +241,21 @@ Resources:
   # API Gateway (HTTP API v2) with Cognito JWT Authorizer as DEFAULT.
   # Every route requires a valid Bearer JWT unless explicitly opted out (/health).
   # ---------------------------------------------------------------------------
+  HttpApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/apigateway/blanket-run-${Environment}/access
+      RetentionInDays: 30
+
   BlanketRunHttpApi:
     Type: AWS::Serverless::HttpApi
     Properties:
       StageName: !Ref Environment
+      AccessLogSettings:
+        DestinationArn: !GetAtt HttpApiAccessLogGroup.Arn
+        Format: '{"requestId":"$context.requestId","extendedRequestId":"$context.extendedRequestId","requestTime":"$context.requestTime","httpMethod":"$context.httpMethod","routeKey":"$context.routeKey","status":"$context.status","responseLength":"$context.responseLength","integrationLatency":"$context.integrationLatency","responseLatency":"$context.responseLatency"}'
       DefaultRouteSettings:
+        DetailedMetricsEnabled: true
         ThrottlingRateLimit: 50
         ThrottlingBurstLimit: 100
       Auth:
@@ -1377,6 +1396,422 @@ Resources:
       LogGroupName: !Sub /aws/lambda/blanket-run-dashboard-summary-${Environment}
       RetentionInDays: 30
 
+  # ---------------------------------------------------------------------------
+  # Phase 3.3 — Observability: SNS Alerts, CloudWatch Alarms & Dashboard
+  # ---------------------------------------------------------------------------
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub blanket-run-${Environment}-alerts
+      Tags:
+        - Key: Project
+          Value: BlanketRun
+        - Key: Environment
+          Value: !Ref Environment
+
+  AlertsTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics:
+        - !Ref AlertsTopic
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCloudWatchAlarmsPublish
+            Effect: Allow
+            Principal:
+              Service: cloudwatch.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref AlertsTopic
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+
+  AlertsEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlertEmail
+    Properties:
+      TopicArn: !Ref AlertsTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmailAddress
+
+  ApiGateway5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub blanket-run-${Environment}-api-5xx
+      AlarmDescription: API Gateway HTTP API returned one or more 5XX server errors in 5 minutes.
+      Namespace: AWS/ApiGateway
+      MetricName: 5xx
+      Dimensions:
+        - Name: ApiId
+          Value: !Ref BlanketRunHttpApi
+        - Name: Stage
+          Value: !Ref Environment
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopic
+      OKActions:
+        - !Ref AlertsTopic
+
+  ApiLatencyAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub blanket-run-${Environment}-api-latency-p95
+      AlarmDescription: API Gateway HTTP API p95 latency exceeded 3000 ms for two consecutive 5-minute windows.
+      Namespace: AWS/ApiGateway
+      MetricName: Latency
+      Dimensions:
+        - Name: ApiId
+          Value: !Ref BlanketRunHttpApi
+        - Name: Stage
+          Value: !Ref Environment
+      ExtendedStatistic: p95
+      Period: 300
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 3000
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopic
+      OKActions:
+        - !Ref AlertsTopic
+
+  LambdaErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub blanket-run-${Environment}-lambda-errors
+      AlarmDescription: Account/region-wide Lambda Errors (ap-south-1) >= 1 within 5 minutes.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopic
+      OKActions:
+        - !Ref AlertsTopic
+
+  LambdaThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub blanket-run-${Environment}-lambda-throttles
+      AlarmDescription: Account/region-wide Lambda Throttles (ap-south-1) >= 1 within 5 minutes.
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopic
+      OKActions:
+        - !Ref AlertsTopic
+
+  LambdaDurationAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub blanket-run-${Environment}-lambda-duration-max
+      AlarmDescription: Account/region-wide max Lambda Duration (ap-south-1) >= 8000 ms (80% of 10 s timeout) across two 5-minute windows.
+      Namespace: AWS/Lambda
+      MetricName: Duration
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 8000
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopic
+      OKActions:
+        - !Ref AlertsTopic
+
+  DynamoDbReadThrottleAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub blanket-run-${Environment}-dynamodb-read-throttles
+      AlarmDescription: Read throttling on core transactional tables (Pickups, Inventory) within 5 minutes.
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      Threshold: 1
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopic
+      OKActions:
+        - !Ref AlertsTopic
+      Metrics:
+        - Id: e1
+          Expression: SUM([m1,m2])
+          Label: Core DynamoDB Read Throttle Events
+          ReturnData: true
+        - Id: m1
+          ReturnData: false
+          MetricStat:
+            Period: 300
+            Stat: Sum
+            Metric:
+              Namespace: AWS/DynamoDB
+              MetricName: ReadThrottleEvents
+              Dimensions: [{ Name: TableName, Value: !Ref PickupsTable }]
+        - Id: m2
+          ReturnData: false
+          MetricStat:
+            Period: 300
+            Stat: Sum
+            Metric:
+              Namespace: AWS/DynamoDB
+              MetricName: ReadThrottleEvents
+              Dimensions: [{ Name: TableName, Value: !Ref InventoryTable }]
+
+  DynamoDbWriteThrottleAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub blanket-run-${Environment}-dynamodb-write-throttles
+      AlarmDescription: Write throttling on core transactional tables (Pickups, Inventory) within 5 minutes.
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      Threshold: 1
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopic
+      OKActions:
+        - !Ref AlertsTopic
+      Metrics:
+        - Id: e1
+          Expression: SUM([m1,m2])
+          Label: Core DynamoDB Write Throttle Events
+          ReturnData: true
+        - Id: m1
+          ReturnData: false
+          MetricStat:
+            Period: 300
+            Stat: Sum
+            Metric:
+              Namespace: AWS/DynamoDB
+              MetricName: WriteThrottleEvents
+              Dimensions: [{ Name: TableName, Value: !Ref PickupsTable }]
+        - Id: m2
+          ReturnData: false
+          MetricStat:
+            Period: 300
+            Stat: Sum
+            Metric:
+              Namespace: AWS/DynamoDB
+              MetricName: WriteThrottleEvents
+              Dimensions: [{ Name: TableName, Value: !Ref InventoryTable }]
+
+  DynamoDbSystemErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub blanket-run-${Environment}-dynamodb-system-errors
+      AlarmDescription: DynamoDB SystemErrors on PickupsTable (primary transaction & idempotency table) within 5 minutes.
+      Namespace: AWS/DynamoDB
+      MetricName: SystemErrors
+      Dimensions:
+        - Name: TableName
+          Value: !Ref PickupsTable
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopic
+      OKActions:
+        - !Ref AlertsTopic
+
+  OperationsDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub BlanketRun-${Environment}-Operations
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {
+              "type": "text",
+              "x": 0, "y": 0, "width": 24, "height": 2,
+              "properties": {
+                "markdown": "## Blanket Run (${Environment}) — Operations Dashboard (Free-Tier Optimized)\nRegion: **${AWS::Region}** | API Access Logs: `/aws/apigateway/blanket-run-${Environment}/access` | Lambda Logs: `/aws/lambda/blanket-run-*-${Environment}` | Alerts SNS: `blanket-run-${Environment}-alerts`\n*Note: Lambda widgets/alarms use account/region-wide aggregates (`ap-south-1`).*"
+              }
+            },
+            {
+              "type": "alarm",
+              "x": 0, "y": 2, "width": 24, "height": 3,
+              "properties": {
+                "title": "Operational Alarm Status (8 Alarms / 10 Free-Tier Metrics)",
+                "alarms": [
+                  "${ApiGateway5xxAlarm.Arn}",
+                  "${ApiLatencyAlarm.Arn}",
+                  "${LambdaErrorsAlarm.Arn}",
+                  "${LambdaThrottlesAlarm.Arn}",
+                  "${LambdaDurationAlarm.Arn}",
+                  "${DynamoDbReadThrottleAlarm.Arn}",
+                  "${DynamoDbWriteThrottleAlarm.Arn}",
+                  "${DynamoDbSystemErrorsAlarm.Arn}"
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 5, "width": 12, "height": 6,
+              "properties": {
+                "title": "API Gateway HTTP API — Requests & Errors",
+                "region": "${AWS::Region}",
+                "stat": "Sum",
+                "period": 300,
+                "view": "timeSeries",
+                "yAxis": {"left": {"label": "Count"}},
+                "metrics": [
+                  ["AWS/ApiGateway", "Count", "ApiId", "${BlanketRunHttpApi}", "Stage", "${Environment}", {"label": "Total Requests"}],
+                  [".", "4xx", ".", ".", ".", ".", {"label": "4xx Errors", "color": "#d97706"}],
+                  [".", "5xx", ".", ".", ".", ".", {"label": "5xx Errors", "color": "#dc2626"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12, "y": 5, "width": 12, "height": 6,
+              "properties": {
+                "title": "API Gateway HTTP API — Latency (ms)",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "view": "timeSeries",
+                "yAxis": {"left": {"label": "Milliseconds"}},
+                "metrics": [
+                  ["AWS/ApiGateway", "Latency", "ApiId", "${BlanketRunHttpApi}", "Stage", "${Environment}", {"stat": "Average", "label": "Latency Avg"}],
+                  ["...", {"stat": "p95", "label": "Latency p95"}],
+                  [".", "IntegrationLatency", ".", ".", ".", ".", {"stat": "Average", "label": "Integration Avg"}],
+                  ["...", {"stat": "p95", "label": "Integration p95"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 11, "width": 12, "height": 6,
+              "properties": {
+                "title": "Lambda — Aggregate Health (Region-wide ap-south-1)",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "view": "timeSeries",
+                "yAxis": {"left": {"label": "Count"}, "right": {"label": "Error %"}},
+                "metrics": [
+                  ["AWS/Lambda", "Invocations", {"id": "i1", "stat": "Sum", "label": "Invocations"}],
+                  [".", "Errors", {"id": "e1", "stat": "Sum", "label": "Errors", "color": "#dc2626"}],
+                  [".", "Throttles", {"stat": "Sum", "label": "Throttles", "color": "#9333ea"}],
+                  [".", "ConcurrentExecutions", {"stat": "Maximum", "label": "Max Concurrency"}],
+                  [{"expression": "100 * e1 / MAX([i1, 1])", "label": "Error Rate (%)", "id": "err_rate", "yAxis": "right"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12, "y": 11, "width": 12, "height": 6,
+              "properties": {
+                "title": "Lambda — Duration (Region-wide ap-south-1, ms)",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "view": "timeSeries",
+                "yAxis": {"left": {"label": "Milliseconds"}},
+                "metrics": [
+                  ["AWS/Lambda", "Duration", {"stat": "Average", "label": "Duration Avg"}],
+                  ["...", {"stat": "p95", "label": "Duration p95"}],
+                  ["...", {"stat": "Maximum", "label": "Duration Max", "color": "#d97706"}]
+                ],
+                "annotations": {
+                  "horizontal": [
+                    {"label": "8s Warning (80% timeout)", "value": 8000, "color": "#d97706"}
+                  ]
+                }
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 17, "width": 12, "height": 6,
+              "properties": {
+                "title": "DynamoDB — Consumed Capacity (All 5 Tables, PAY_PER_REQUEST)",
+                "region": "${AWS::Region}",
+                "stat": "Sum",
+                "period": 300,
+                "view": "timeSeries",
+                "yAxis": {"left": {"label": "Units"}},
+                "metrics": [
+                  ["AWS/DynamoDB", "ConsumedReadCapacityUnits", "TableName", "${InventoryTable}", {"label": "Inventory RCU"}],
+                  [".", "ConsumedWriteCapacityUnits", ".", ".", {"label": "Inventory WCU"}],
+                  [".", "ConsumedReadCapacityUnits", ".", "${SheltersTable}", {"label": "Shelters RCU"}],
+                  [".", "ConsumedWriteCapacityUnits", ".", ".", {"label": "Shelters WCU"}],
+                  [".", "ConsumedReadCapacityUnits", ".", "${PickupsTable}", {"label": "Pickups RCU"}],
+                  [".", "ConsumedWriteCapacityUnits", ".", ".", {"label": "Pickups WCU"}],
+                  [".", "ConsumedReadCapacityUnits", ".", "${VolunteersTable}", {"label": "Volunteers RCU"}],
+                  [".", "ConsumedWriteCapacityUnits", ".", ".", {"label": "Volunteers WCU"}],
+                  [".", "ConsumedReadCapacityUnits", ".", "${ActivitiesTable}", {"label": "Activities RCU"}],
+                  [".", "ConsumedWriteCapacityUnits", ".", ".", {"label": "Activities WCU"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12, "y": 17, "width": 12, "height": 6,
+              "properties": {
+                "title": "DynamoDB — Read & Write Throttles (All 5 Tables)",
+                "region": "${AWS::Region}",
+                "stat": "Sum",
+                "period": 300,
+                "view": "timeSeries",
+                "yAxis": {"left": {"label": "Events"}},
+                "metrics": [
+                  ["AWS/DynamoDB", "ReadThrottleEvents", "TableName", "${InventoryTable}", {"label": "Inventory ReadThrot"}],
+                  [".", "WriteThrottleEvents", ".", ".", {"label": "Inventory WriteThrot"}],
+                  [".", "ReadThrottleEvents", ".", "${SheltersTable}", {"label": "Shelters ReadThrot"}],
+                  [".", "WriteThrottleEvents", ".", ".", {"label": "Shelters WriteThrot"}],
+                  [".", "ReadThrottleEvents", ".", "${PickupsTable}", {"label": "Pickups ReadThrot"}],
+                  [".", "WriteThrottleEvents", ".", ".", {"label": "Pickups WriteThrot"}],
+                  [".", "ReadThrottleEvents", ".", "${VolunteersTable}", {"label": "Volunteers ReadThrot"}],
+                  [".", "WriteThrottleEvents", ".", ".", {"label": "Volunteers WriteThrot"}],
+                  [".", "ReadThrottleEvents", ".", "${ActivitiesTable}", {"label": "Activities ReadThrot"}],
+                  [".", "WriteThrottleEvents", ".", ".", {"label": "Activities WriteThrot"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 23, "width": 24, "height": 5,
+              "properties": {
+                "title": "DynamoDB — System Errors (All 5 Tables)",
+                "region": "${AWS::Region}",
+                "stat": "Sum",
+                "period": 300,
+                "view": "timeSeries",
+                "yAxis": {"left": {"label": "Errors"}},
+                "metrics": [
+                  ["AWS/DynamoDB", "SystemErrors", "TableName", "${InventoryTable}", {"label": "Inventory SysErr"}],
+                  [".", "SystemErrors", ".", "${SheltersTable}", {"label": "Shelters SysErr"}],
+                  [".", "SystemErrors", ".", "${PickupsTable}", {"label": "Pickups SysErr", "color": "#dc2626"}],
+                  [".", "SystemErrors", ".", "${VolunteersTable}", {"label": "Volunteers SysErr"}],
+                  [".", "SystemErrors", ".", "${ActivitiesTable}", {"label": "Activities SysErr"}]
+                ]
+              }
+            }
+          ]
+        }
+
 Outputs:
   HttpApiUrl:
     Description: Base URL for the Blanket Run HTTP API
@@ -1407,3 +1842,12 @@ Outputs:
     Value: !Ref VolunteersTable
   ActivitiesTableName:
     Value: !Ref ActivitiesTable
+  HttpApiAccessLogGroupName:
+    Description: CloudWatch log group for API Gateway HTTP API JSON access logs
+    Value: !Ref HttpApiAccessLogGroup
+  AlertsTopicArn:
+    Description: SNS topic ARN for CloudWatch alarm notifications
+    Value: !Ref AlertsTopic
+  OperationsDashboardName:
+    Description: Centralized CloudWatch operations dashboard name
+    Value: !Ref OperationsDashboard

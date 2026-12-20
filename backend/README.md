@@ -62,3 +62,27 @@ Availability is separated from claimed workload:
      ```powershell
      aws cognito-idp admin-list-groups-for-user --region ap-south-1 --user-pool-id <UserPoolId> --username <email>
      ```
+
+## Pre-Deployment Configuration Notes (Phase 2F.1)
+- **Cognito Hosted UI domain (`CognitoDomainPrefix`):** Defaults to `''` so the template stays reusable without colliding globally, **but the React SPA requires `VITE_COGNITO_DOMAIN`**. Always pass a globally unique lowercase alphanumeric/hyphen prefix (1–63 chars, no reserved terms like `aws`, `amazon`, or `cognito`) via `--parameter-overrides`:
+  ```powershell
+  # Ensure local esbuild is on PATH if not installed globally
+  $env:PATH = "$PWD\node_modules\.bin;" + $env:PATH
+  sam build --region ap-south-1
+
+  sam deploy `
+    --stack-name blanket-run-dev `
+    --region ap-south-1 `
+    --resolve-s3 `
+    --capabilities CAPABILITY_IAM `
+    --parameter-overrides `
+      Environment=dev `
+      MaxVolunteerActiveAssignments=2 `
+      CorsAllowedOrigin=http://localhost:5173 `
+      CognitoCallbackUrls=http://localhost:5173/ `
+      CognitoLogoutUrls=http://localhost:5173/ `
+      CognitoDomainPrefix=blanket-run-dev-<your-unique-suffix>
+  ```
+- **Callback URLs:** `CognitoCallbackUrls` and `CognitoLogoutUrls` now both default to `http://localhost:5173/`, matching `.env.example` (`VITE_COGNITO_REDIRECT_SIGN_IN` / `VITE_COGNITO_REDIRECT_SIGN_OUT`). Update them to your Amplify HTTPS URL once the frontend is hosted.
+- **API Gateway throttling:** `BlanketRunHttpApi` configures `DefaultRouteSettings` with `ThrottlingRateLimit: 50` req/s and `ThrottlingBurstLimit: 100`.
+- **Lambda bundling (`esbuild`):** SAM's `NodejsNpmEsbuildBuilder` emits standalone CommonJS `.js` bundles without copying `backend/package.json` (`"type": "module"`), so Node.js 22 loads them as CJS cleanly.

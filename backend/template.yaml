@@ -29,8 +29,8 @@ Parameters:
 
   CognitoCallbackUrls:
     Type: CommaDelimitedList
-    Default: http://localhost:5173/auth/callback
-    Description: Allowed OAuth 2.0 callback URLs for the React SPA client.
+    Default: http://localhost:5173/
+    Description: Allowed OAuth 2.0 callback URLs for the React SPA client (must match VITE_COGNITO_REDIRECT_SIGN_IN exactly).
 
   CognitoLogoutUrls:
     Type: CommaDelimitedList
@@ -40,7 +40,9 @@ Parameters:
   CognitoDomainPrefix:
     Type: String
     Default: ''
-    Description: Optional globally unique prefix for the Cognito Hosted UI domain.
+    AllowedPattern: '^$|^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$'
+    ConstraintDescription: Must be empty or 1-63 lowercase alphanumeric characters and hyphens (no leading/trailing hyphen, and cannot contain "aws", "amazon", or "cognito").
+    Description: Globally unique prefix for the Cognito Hosted UI domain. Required for SPA sign-in (VITE_COGNITO_DOMAIN); leave empty only if Hosted UI is provisioned separately.
 
 Conditions:
   HasCognitoDomain: !Not [!Equals [!Ref CognitoDomainPrefix, '']]
@@ -234,6 +236,9 @@ Resources:
     Type: AWS::Serverless::HttpApi
     Properties:
       StageName: !Ref Environment
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 50
+        ThrottlingBurstLimit: 100
       Auth:
         DefaultAuthorizer: CognitoJwtAuthorizer
         Authorizers:
@@ -1209,11 +1214,6 @@ Resources:
                 - dynamodb:GetItem
                 - dynamodb:UpdateItem
               Resource: !GetAtt VolunteersTable.Arn
-            - Sid: VolunteerLookupByCognitoSub
-              Effect: Allow
-              Action:
-                - dynamodb:Query
-              Resource: !Sub ${VolunteersTable.Arn}/index/GSI-ByCognitoSub
             - Sid: ActivitiesAppend
               Effect: Allow
               Action:

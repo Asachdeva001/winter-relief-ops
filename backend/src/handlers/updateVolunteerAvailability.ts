@@ -54,13 +54,18 @@ export async function handler(
     // unless caller holds Admin or Dispatcher role.
     assertSelfOrCoordinator(caller, target.cognitoSub);
 
+    const actorCaller =
+      caller.cognitoSub && caller.cognitoSub === target.cognitoSub
+        ? { ...caller, actorName: target.name }
+        : caller;
+
     const volunteer = await updateVolunteerAvailability(
       ddb,
       env,
       volunteerId,
       input.availability,
       input.expectedVersion,
-      caller,
+      actorCaller,
     );
 
     logger.info('Volunteer availability updated', {

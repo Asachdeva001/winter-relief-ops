@@ -30,6 +30,7 @@ export async function handler(
     const pickupId = validatePickupIdParam(event.pathParameters?.pickupId);
     const ddb = getDocumentClient();
 
+    let actorCaller = caller;
     if (!isCoordinator(caller)) {
       const mapped = await getVolunteerByCognitoSub(
         ddb,
@@ -52,9 +53,10 @@ export async function handler(
           'Volunteers may only release their own assigned pickups.',
         );
       }
+      actorCaller = { ...caller, actorName: mapped.name };
     }
 
-    const result = await releasePickup(ddb, env, pickupId, caller);
+    const result = await releasePickup(ddb, env, pickupId, actorCaller);
 
     logger.info('Pickup released', {
       pickupId,

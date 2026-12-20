@@ -61,3 +61,12 @@ Amplify Hosting applies rewrites via **App settings → Rewrites and redirects**
 - **Type:** `200 (Rewrite)`
 
 After Amplify assigns the HTTPS domain, update `CorsAllowedOrigin`, `CognitoCallbackUrls`, and `CognitoLogoutUrls` in the `backend/` SAM stack to match it.
+
+### HTTP Security Headers (`customHttp.yml`)
+
+Root-level [customHttp.yml](./customHttp.yml) defines HSTS, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, and a strict `Content-Security-Policy` (no `unsafe-inline`, no `unsafe-eval`, no wildcards):
+
+- `style-src 'self' https://fonts.googleapis.com` and `font-src 'self' https://fonts.gstatic.com` — required for `Inter` and `IBM Plex Mono` stylesheets/fonts loaded in `index.html`.
+- `img-src 'self' data:` — allows local assets and inline data-URI SVGs only.
+- `connect-src` — scoped to `'self'`, the API Gateway endpoint (`viu72ku878.execute-api.ap-south-1.amazonaws.com`), the Cognito Hosted UI domain (`blanket-run-dev-a7k9m2.auth.ap-south-1.amazoncognito.com`), and Cognito IDP (`cognito-idp.ap-south-1.amazonaws.com`).
+- `form-action` — scoped to `'self'` and the Cognito Hosted UI domain for OAuth 2.0 Authorization Code + PKCE flows.

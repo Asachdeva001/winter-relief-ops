@@ -30,7 +30,9 @@ export async function handler(
     const q = event.queryStringParameters ?? {};
     const status = validatePickupStatusParam(q.status);
     const limit = validateLimitParam(q.limit, 25, 100);
-    const cursor = q.cursor?.trim() || undefined;
+    const cursor = Object.prototype.hasOwnProperty.call(q, 'cursor')
+      ? q.cursor
+      : undefined;
     const ddb = getDocumentClient();
 
     if (isCoordinator(caller)) {

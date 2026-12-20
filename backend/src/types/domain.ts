@@ -146,6 +146,11 @@ export interface ActivityRecord {
   ttl?: number;
 }
 
+export type PublicActivity = Omit<
+  ActivityRecord,
+  'activityPartition' | 'activitySortKey' | 'entityKey' | 'actorId' | 'ttl'
+>;
+
 export interface VolunteerRecord {
   /** Primary key (HASH) */
   volunteerId: string;
@@ -226,7 +231,7 @@ export interface DashboardSummaryResponse {
   completedDeliveries: number;
   availableVolunteers: number;
   hubSummaries: HubInventorySummary[];
-  recentActivity: ActivityRecord[];
+  recentActivity: PublicActivity[];
 }
 
 export const MAX_VOLUNTEER_ACTIVE_ASSIGNMENTS = 2;

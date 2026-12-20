@@ -32,7 +32,9 @@ export async function handler(
       ? validateSafeIdParam(q.entityId, 'entityId')
       : undefined;
     const limit = validateLimitParam(q.limit, 20, 100);
-    const cursor = q.cursor?.trim() || undefined;
+    const cursor = Object.prototype.hasOwnProperty.call(q, 'cursor')
+      ? q.cursor
+      : undefined;
 
     if ((entityType && !entityId) || (!entityType && entityId)) {
       throw new AppError(

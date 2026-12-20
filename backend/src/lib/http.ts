@@ -8,6 +8,7 @@ import { AppError } from './errors.js';
 const JSON_HEADERS = {
   'content-type': 'application/json',
   'cache-control': 'no-store',
+  'x-content-type-options': 'nosniff',
 };
 
 export function jsonResponse(
@@ -78,6 +79,36 @@ export function getHeader(
   return undefined;
 }
 
+export type CursorFieldType = 'string' | 'nonNegativeInt';
+export type CursorSchema = Record<string, CursorFieldType>;
+
+export const MAX_CURSOR_LENGTH = 512;
+const MAX_CURSOR_STRING_FIELD_LENGTH = 256;
+const MAX_CURSOR_OFFSET = 1_000_000;
+const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export const CURSOR_SCHEMAS = {
+  activityByDate: {
+    activityPartition: 'string',
+    activitySortKey: 'string',
+  },
+  activityByEntity: {
+    entityKey: 'string',
+    activitySortKey: 'string',
+    activityPartition: 'string',
+  },
+  pickupsByStatus: {
+    status: 'string',
+    prioritySortKey: 'string',
+    pickupId: 'string',
+    recordKey: 'string',
+  },
+  offset: {
+    offset: 'nonNegativeInt',
+  },
+} as const satisfies Record<string, CursorSchema>;
+
 export function encodeCursor(
   lastEvaluatedKey: Record<string, unknown> | undefined,
 ): string | null {
@@ -87,19 +118,88 @@ export function encodeCursor(
   );
 }
 
+/**
+ * Validates and decodes an opaque pagination cursor.
+ * - Returns `undefined` only when `cursor` is omitted (`undefined`).
+ * - Rejects empty strings, oversized values, malformed base64url/JSON,
+ *   prototype-pollution keys, and any key set/types not matching `schema`.
+ */
 export function decodeCursor(
   cursor: string | undefined,
+  schema?: CursorSchema,
 ): Record<string, unknown> | undefined {
-  if (!cursor || !cursor.trim()) return undefined;
+  if (cursor === undefined) return undefined;
+
+  const trimmed = cursor.trim();
+  if (!trimmed || trimmed.length > MAX_CURSOR_LENGTH) {
+    throw new AppError('VALIDATION_ERROR', 'Invalid pagination cursor.');
+  }
+  if (!BASE64URL_PATTERN.test(trimmed)) {
+    throw new AppError('VALIDATION_ERROR', 'Invalid pagination cursor.');
+  }
+
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(
-      Buffer.from(cursor.trim(), 'base64url').toString('utf8'),
-    ) as unknown;
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      throw new Error('Not an object');
+    const decoded = Buffer.from(trimmed, 'base64url');
+    if (decoded.toString('base64url') !== trimmed) {
+      throw new Error('Non-canonical base64url');
     }
-    return parsed as Record<string, unknown>;
+    parsed = JSON.parse(decoded.toString('utf8')) as unknown;
   } catch {
     throw new AppError('VALIDATION_ERROR', 'Invalid pagination cursor.');
   }
+
+  if (
+    typeof parsed !== 'object' ||
+    parsed === null ||
+    Array.isArray(parsed) ||
+    Object.getPrototypeOf(parsed) !== Object.prototype
+  ) {
+    throw new AppError('VALIDATION_ERROR', 'Invalid pagination cursor.');
+  }
+
+  const record = parsed as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (keys.length === 0) {
+    throw new AppError('VALIDATION_ERROR', 'Invalid pagination cursor.');
+  }
+  for (const key of keys) {
+    if (FORBIDDEN_KEYS.has(key)) {
+      throw new AppError('VALIDATION_ERROR', 'Invalid pagination cursor.');
+    }
+  }
+
+  if (schema) {
+    const allowedKeys = Object.keys(schema);
+    if (keys.length !== allowedKeys.length) {
+      throw new AppError('VALIDATION_ERROR', 'Invalid pagination cursor.');
+    }
+    for (const key of allowedKeys) {
+      if (!Object.prototype.hasOwnProperty.call(record, key)) {
+        throw new AppError('VALIDATION_ERROR', 'Invalid pagination cursor.');
+      }
+      const value = record[key];
+      const expected = schema[key];
+      if (expected === 'string') {
+        if (
+          typeof value !== 'string' ||
+          value.length === 0 ||
+          value.length > MAX_CURSOR_STRING_FIELD_LENGTH
+        ) {
+          throw new AppError('VALIDATION_ERROR', 'Invalid pagination cursor.');
+        }
+      } else if (expected === 'nonNegativeInt') {
+        if (
+          typeof value !== 'number' ||
+          !Number.isInteger(value) ||
+          value < 0 ||
+          value > MAX_CURSOR_OFFSET
+        ) {
+          throw new AppError('VALIDATION_ERROR', 'Invalid pagination cursor.');
+        }
+      }
+    }
+  }
+
+  return record;
 }

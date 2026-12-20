@@ -46,9 +46,22 @@ function parseGroups(raw: unknown): UserRole[] {
   return Array.from(matched);
 }
 
+const EMAIL_LIKE_PATTERN = /[^\s@]+@[^\s@]+\.[^\s@]+/;
+
+function safeRoleLabel(roles: UserRole[], hasRoleConflict: boolean): string {
+  if (!hasRoleConflict && roles.includes('Coordinator')) {
+    return 'Operations Coordinator';
+  }
+  if (!hasRoleConflict && roles.includes('Volunteer')) {
+    return 'Volunteer';
+  }
+  return 'Authenticated User';
+}
+
 /**
  * Extracts caller identity exclusively from API Gateway's verified JWT authorizer claims.
  * Never trusts actorId, actorName, role, or identity headers supplied by the client.
+ * Never uses email or Cognito `sub` as `actorName` to prevent PII exposure in activity logs.
  */
 export function extractCallerContext(
   event: APIGatewayProxyEventV2,
@@ -71,11 +84,14 @@ export function extractCallerContext(
     typeof claims.email === 'string' && claims.email.trim()
       ? claims.email.trim()
       : undefined;
-  const displayName =
-    (typeof claims.name === 'string' && claims.name.trim()) || email || sub;
   const roles = parseGroups(claims['cognito:groups']);
   const hasRoleConflict =
     roles.includes('Coordinator') && roles.includes('Volunteer');
+  const rawName = typeof claims.name === 'string' ? claims.name.trim() : '';
+  const displayName =
+    rawName && !EMAIL_LIKE_PATTERN.test(rawName)
+      ? rawName
+      : safeRoleLabel(roles, hasRoleConflict);
 
   return {
     isAuthenticated: true,

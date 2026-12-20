@@ -42,7 +42,7 @@ import {
   type PickupMetaRecord,
   type PickupStatus,
 } from '../types/domain.js';
-import { decodeCursor, encodeCursor } from '../lib/http.js';
+import { CURSOR_SCHEMAS, decodeCursor, encodeCursor } from '../lib/http.js';
 
 export type PublicPickup = Omit<
   PickupMetaRecord,
@@ -86,10 +86,12 @@ export async function listPickups(
     cursor?: string;
   },
 ): Promise<PaginatedResult<PublicPickup>> {
-  const exclusiveStartKey = decodeCursor(params.cursor);
-
   if (params.isCoordinator) {
     if (params.status) {
+      const exclusiveStartKey = decodeCursor(
+        params.cursor,
+        CURSOR_SCHEMAS.pickupsByStatus,
+      );
       const res = await ddb.send(
         new QueryCommand({
           TableName: env.pickupsTableName,
@@ -110,6 +112,7 @@ export async function listPickups(
       };
     }
 
+    const exclusiveStartKey = decodeCursor(params.cursor, CURSOR_SCHEMAS.offset);
     // No status filter: query all 5 known status partitions in parallel (zero scan).
     const responses = await Promise.all(
       ALL_PICKUP_STATUSES.map((status) =>
@@ -213,6 +216,7 @@ export async function listPickups(
     a.prioritySortKey.localeCompare(b.prioritySortKey),
   );
 
+  const exclusiveStartKey = decodeCursor(params.cursor, CURSOR_SCHEMAS.offset);
   const startOffset =
     typeof exclusiveStartKey?.offset === 'number' ? exclusiveStartKey.offset : 0;
   const slice = merged.slice(startOffset, startOffset + params.limit);

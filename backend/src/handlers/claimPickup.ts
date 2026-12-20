@@ -31,6 +31,7 @@ export async function handler(
     const ddb = getDocumentClient();
 
     let targetVolunteerId: string;
+    let actorName = caller.actorName;
     if (isCoordinator(caller)) {
       const body = parseJsonBody(event);
       const parsed = validateClaimPickupInput(body);
@@ -60,12 +61,13 @@ export async function handler(
         }
       }
       targetVolunteerId = mapped.volunteerId;
+      actorName = mapped.name;
     }
 
     const result = await claimPickup(ddb, env, pickupId, {
       volunteerId: targetVolunteerId,
       actorId: caller.actorId,
-      actorName: caller.actorName,
+      actorName,
     });
 
     logger.info('Claimed pickup', {

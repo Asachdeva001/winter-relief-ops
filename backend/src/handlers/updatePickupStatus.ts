@@ -41,6 +41,7 @@ export async function handler(
     const input = validatePickupStatusInput(body, idempotencyHeader);
     const ddb = getDocumentClient();
 
+    let actorCaller = caller;
     if (!isCoordinator(caller)) {
       const mapped = await getVolunteerByCognitoSub(
         ddb,
@@ -63,6 +64,7 @@ export async function handler(
           'Volunteers may only update status on their own assigned pickups.',
         );
       }
+      actorCaller = { ...caller, actorName: mapped.name };
     }
 
     const result = await transitionPickupStatus(
@@ -70,7 +72,7 @@ export async function handler(
       env,
       pickupId,
       input.status,
-      caller,
+      actorCaller,
       { idempotencyKey: input.idempotencyKey },
     );
 

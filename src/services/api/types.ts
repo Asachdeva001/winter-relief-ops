@@ -96,7 +96,6 @@ export interface BackendActivityRecord {
   entityId: string;
   title: string;
   description: string;
-  actorId: string;
   actorName: string;
   isUrgent?: boolean;
   timestamp: string;

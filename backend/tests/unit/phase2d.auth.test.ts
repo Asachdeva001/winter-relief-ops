@@ -78,7 +78,8 @@ describe('Phase 2D — Authentication & Strict RBAC (unit)', () => {
     const caller = extractCallerContext(event);
     expect(caller.isAuthenticated).toBe(true);
     expect(caller.actorId).toBe('sub-real-vol');
-    expect(caller.actorName).toBe('real@blanketrun.org');
+    expect(caller.actorName).toBe('Volunteer');
+    expect(caller.actorName).not.toContain('@');
     expect(caller.roles).toEqual(['Volunteer']);
     expect(() => assertCoordinator(event)).toThrowError(/Coordinator role/);
   });

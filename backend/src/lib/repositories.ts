@@ -90,6 +90,78 @@ export async function getVolunteerById(
   return (result.Item as VolunteerRecord | undefined) ?? null;
 }
 
+export async function getInventoryByHubAndType(
+  ddb: DynamoDBDocumentClient,
+  env: BackendEnvConfig,
+  hubId: string,
+  itemType: string,
+): Promise<InventoryRecord | null> {
+  const result = await ddb.send(
+    new GetCommand({
+      TableName: env.inventoryTableName,
+      Key: { hubId, itemType },
+      ConsistentRead: true,
+    }),
+  );
+  return (result.Item as InventoryRecord | undefined) ?? null;
+}
+
+export async function getVolunteerByCognitoSub(
+  ddb: DynamoDBDocumentClient,
+  env: BackendEnvConfig,
+  cognitoSub: string,
+): Promise<VolunteerRecord | null> {
+  const result = await ddb.send(
+    new QueryCommand({
+      TableName: env.volunteersTableName,
+      IndexName: 'GSI-ByCognitoSub',
+      KeyConditionExpression: 'cognitoSub = :sub',
+      ExpressionAttributeValues: { ':sub': cognitoSub },
+      Limit: 1,
+    }),
+  );
+  return (result.Items?.[0] as VolunteerRecord | undefined) ?? null;
+}
+
+export async function getGenericIdempotencyRecord<T>(
+  ddb: DynamoDBDocumentClient,
+  env: BackendEnvConfig,
+  scope: string,
+  idempotencyKeyHash: string,
+): Promise<{
+  pickupId: string;
+  recordKey: 'META';
+  requestHash: string;
+  responseBody: T;
+  statusCode: number;
+  createdAt: string;
+  ttl: number;
+} | null> {
+  const result = await ddb.send(
+    new GetCommand({
+      TableName: env.pickupsTableName,
+      Key: {
+        pickupId: `IDEM#${scope}#${idempotencyKeyHash}`,
+        recordKey: 'META',
+      },
+      ConsistentRead: true,
+    }),
+  );
+  return (
+    (result.Item as
+      | {
+          pickupId: string;
+          recordKey: 'META';
+          requestHash: string;
+          responseBody: T;
+          statusCode: number;
+          createdAt: string;
+          ttl: number;
+        }
+      | undefined) ?? null
+  );
+}
+
 export async function getIdempotencyRecord(
   ddb: DynamoDBDocumentClient,
   env: BackendEnvConfig,

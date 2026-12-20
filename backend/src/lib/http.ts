@@ -77,3 +77,29 @@ export function getHeader(
   }
   return undefined;
 }
+
+export function encodeCursor(
+  lastEvaluatedKey: Record<string, unknown> | undefined,
+): string | null {
+  if (!lastEvaluatedKey) return null;
+  return Buffer.from(JSON.stringify(lastEvaluatedKey), 'utf8').toString(
+    'base64url',
+  );
+}
+
+export function decodeCursor(
+  cursor: string | undefined,
+): Record<string, unknown> | undefined {
+  if (!cursor || !cursor.trim()) return undefined;
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(cursor.trim(), 'base64url').toString('utf8'),
+    ) as unknown;
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      throw new Error('Not an object');
+    }
+    return parsed as Record<string, unknown>;
+  } catch {
+    throw new AppError('VALIDATION_ERROR', 'Invalid pagination cursor.');
+  }
+}

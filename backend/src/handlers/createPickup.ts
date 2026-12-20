@@ -3,6 +3,7 @@ import type {
   APIGatewayProxyResultV2,
 } from 'aws-lambda';
 import { loadEnvConfig } from '../config/env.js';
+import { extractCallerContext } from '../lib/auth.js';
 import { getDocumentClient } from '../lib/dynamodb.js';
 import { AppError } from '../lib/errors.js';
 import {
@@ -23,12 +24,16 @@ export async function handler(
 
   try {
     const env = loadEnvConfig();
+    const caller = extractCallerContext(event);
     const body = parseJsonBody(event);
     const idempotencyHeader = getHeader(event, 'idempotency-key');
     const input = validateCreatePickupInput(body, idempotencyHeader);
 
     const ddb = getDocumentClient();
-    const result = await createPickup(ddb, env, input);
+    const result = await createPickup(ddb, env, input, {
+      actorId: caller.actorId,
+      actorName: caller.actorName,
+    });
 
     logger.info(
       result.replayed ? 'Replayed idempotent pickup creation' : 'Created pickup',

@@ -179,6 +179,8 @@ export interface ApiErrorResponse {
   error: {
     code:
       | 'VALIDATION_ERROR'
+      | 'UNAUTHENTICATED'
+      | 'FORBIDDEN'
       | 'NOT_FOUND'
       | 'CONFLICT'
       | 'INVALID_TRANSITION'
@@ -191,6 +193,40 @@ export interface ApiErrorResponse {
     message: string;
   };
   requestId?: string;
+}
+
+export interface PaginatedResult<T> {
+  items: T[];
+  nextCursor: string | null;
+}
+
+export interface HubInventorySummary {
+  hubId: string;
+  collectionPointName: string;
+  location: string;
+  district: string;
+  blanketsAvailable: number;
+  blanketsReserved: number;
+  jacketsAvailable: number;
+  jacketsReserved: number;
+  totalAvailable: number;
+  totalReserved: number;
+}
+
+export interface DashboardSummaryResponse {
+  availableBlankets: number;
+  availableJackets: number;
+  reservedBlankets: number;
+  reservedJackets: number;
+  activeShelterRequests: number;
+  criticalShelterRequests: number;
+  pendingPickups: number;
+  claimedPickups: number;
+  inTransitPickups: number;
+  completedDeliveries: number;
+  availableVolunteers: number;
+  hubSummaries: HubInventorySummary[];
+  recentActivity: ActivityRecord[];
 }
 
 export const MAX_VOLUNTEER_ACTIVE_ASSIGNMENTS = 2;

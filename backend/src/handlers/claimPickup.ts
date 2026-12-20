@@ -3,6 +3,7 @@ import type {
   APIGatewayProxyResultV2,
 } from 'aws-lambda';
 import { loadEnvConfig } from '../config/env.js';
+import { extractCallerContext } from '../lib/auth.js';
 import { getDocumentClient } from '../lib/dynamodb.js';
 import { AppError } from '../lib/errors.js';
 import { errorResponse, jsonResponse, parseJsonBody } from '../lib/http.js';
@@ -21,12 +22,19 @@ export async function handler(
 
   try {
     const env = loadEnvConfig();
+    const caller = extractCallerContext(event);
     const pickupId = validatePickupIdParam(event.pathParameters?.pickupId);
     const body = parseJsonBody(event);
-    const input = validateClaimPickupInput(body);
+    const parsed = validateClaimPickupInput(body);
 
     const ddb = getDocumentClient();
-    const result = await claimPickup(ddb, env, pickupId, input);
+    // Never trust actorId / actorName from request bodies; derive from verified JWT context.
+    const result = await claimPickup(ddb, env, pickupId, {
+      volunteerId: parsed.volunteerId,
+      ...(caller.isAuthenticated
+        ? { actorId: caller.actorId, actorName: caller.actorName }
+        : {}),
+    });
 
     logger.info('Claimed pickup', {
       pickupId: result.pickup.pickupId,

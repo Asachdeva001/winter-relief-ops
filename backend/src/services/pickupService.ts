@@ -12,7 +12,9 @@ import {
 } from '../lib/errors.js';
 import {
   buildActivityRecord,
+  getGenericIdempotencyRecord,
   getIdempotencyRecord,
+  getInventoryByHubAndType,
   getInventoryById,
   getPickupMetaById,
   getShelterById,
@@ -20,6 +22,7 @@ import {
   nextPickupCode,
   type IdempotencyRecord,
 } from '../lib/repositories.js';
+import type { CallerContext } from '../lib/auth.js';
 import {
   buildPrioritySortKey,
   buildWorkloadSortKey,
@@ -35,6 +38,7 @@ import {
 import {
   ALLOWED_PICKUP_TRANSITIONS,
   type PickupMetaRecord,
+  type PickupStatus,
 } from '../types/domain.js';
 
 export interface CreatePickupServiceResult {
@@ -485,4 +489,678 @@ export async function claimPickup(
       version: pickup.version + 1,
     },
   };
+}
+
+export async function releasePickup(
+  ddb: DynamoDBDocumentClient,
+  env: BackendEnvConfig,
+  pickupId: string,
+  caller: CallerContext,
+  options?: { timestamp?: string },
+): Promise<{ pickup: PickupMetaRecord }> {
+  const timestamp = options?.timestamp ?? nowIso();
+  const pickup = await getPickupMetaById(ddb, env, pickupId);
+  if (!pickup) {
+    throw new AppError('NOT_FOUND', `Pickup ${pickupId} not found.`);
+  }
+
+  if (pickup.status !== 'Claimed') {
+    throw new AppError(
+      'INVALID_TRANSITION',
+      `Only Claimed pickups can be released (current status: ${pickup.status}).`,
+    );
+  }
+
+  if (!pickup.assignedVolunteerId) {
+    throw new AppError(
+      'CONFLICT',
+      `Pickup ${pickup.code} has no assigned volunteer to release.`,
+    );
+  }
+
+  const volunteer = await getVolunteerById(
+    ddb,
+    env,
+    pickup.assignedVolunteerId,
+  );
+  if (!volunteer) {
+    throw new AppError(
+      'NOT_FOUND',
+      `Assigned volunteer ${pickup.assignedVolunteerId} not found.`,
+    );
+  }
+
+  const nextActive = Math.max(0, volunteer.activeAssignments - 1);
+  const nextWorkloadSortKey = buildWorkloadSortKey(
+    nextActive,
+    volunteer.volunteerId,
+  );
+
+  const activity = buildActivityRecord({
+    type: 'pickup_released',
+    entityType: 'PICKUP',
+    entityId: pickup.pickupId,
+    title: `${pickup.code} released back to Pending`,
+    description: `${volunteer.name} released ${pickup.pickupLocation} → ${pickup.destinationShelter}. Inventory remains reserved.`,
+    actorId: caller.actorId,
+    actorName: caller.actorName,
+    timestamp,
+  });
+
+  try {
+    await ddb.send(
+      new TransactWriteCommand({
+        TransactItems: [
+          // [0] Clear volunteer assignment and return pickup to Pending.
+          // Reserved inventory and allocated shelter demand are preserved.
+          {
+            Update: {
+              TableName: env.pickupsTableName,
+              Key: { pickupId: pickup.pickupId, recordKey: 'META' },
+              ConditionExpression:
+                'attribute_exists(pickupId) AND #status = :claimed AND assignedVolunteerId = :volId AND version = :expectedVersion',
+              UpdateExpression:
+                'SET #status = :pending, updatedAt = :now, version = version + :one REMOVE assignedVolunteerId, assignedVolunteerName, volunteerSortKey',
+              ExpressionAttributeNames: { '#status': 'status' },
+              ExpressionAttributeValues: {
+                ':claimed': 'Claimed',
+                ':pending': 'Pending',
+                ':volId': volunteer.volunteerId,
+                ':expectedVersion': pickup.version,
+                ':now': timestamp,
+                ':one': 1,
+              },
+            },
+          },
+          // [1] Decrement volunteer workload (never below 0).
+          {
+            Update: {
+              TableName: env.volunteersTableName,
+              Key: { volunteerId: volunteer.volunteerId },
+              ConditionExpression:
+                'attribute_exists(volunteerId) AND activeAssignments >= :one AND activeAssignments = :expectedActive AND version = :expectedVersion',
+              UpdateExpression:
+                'SET activeAssignments = activeAssignments - :one, workloadSortKey = :nextWorkloadSk, lastActive = :now, updatedAt = :now, version = version + :one',
+              ExpressionAttributeValues: {
+                ':one': 1,
+                ':expectedActive': volunteer.activeAssignments,
+                ':expectedVersion': volunteer.version,
+                ':nextWorkloadSk': nextWorkloadSortKey,
+                ':now': timestamp,
+              },
+            },
+          },
+          // [2] Record pickup_released audit event.
+          {
+            Put: {
+              TableName: env.activitiesTableName,
+              Item: activity,
+              ConditionExpression: 'attribute_not_exists(activitySortKey)',
+            },
+          },
+        ],
+      }),
+    );
+  } catch (err) {
+    if (isTransactionCanceledError(err)) {
+      throw new AppError(
+        'CONFLICT',
+        `Pickup ${pickup.code} release conflicted with another update. Please retry.`,
+      );
+    }
+    throw err;
+  }
+
+  const released: PickupMetaRecord = { ...pickup };
+  delete released.assignedVolunteerId;
+  delete released.assignedVolunteerName;
+  delete released.volunteerSortKey;
+  return {
+    pickup: {
+      ...released,
+      status: 'Pending',
+      updatedAt: timestamp,
+      version: pickup.version + 1,
+    },
+  };
+}
+
+export async function transitionPickupStatus(
+  ddb: DynamoDBDocumentClient,
+  env: BackendEnvConfig,
+  pickupId: string,
+  nextStatus: PickupStatus,
+  caller: CallerContext,
+  options?: { idempotencyKey?: string; timestamp?: string },
+): Promise<{ pickup: PickupMetaRecord; replayed: boolean }> {
+  const timestamp = options?.timestamp ?? nowIso();
+
+  if (nextStatus === 'Claimed') {
+    throw new AppError(
+      'INVALID_TRANSITION',
+      'Use POST /pickups/{pickupId}/claim to assign a volunteer.',
+    );
+  }
+  if (nextStatus === 'Pending') {
+    throw new AppError(
+      'INVALID_TRANSITION',
+      'Use POST /pickups/{pickupId}/release to return a claimed pickup to Pending.',
+    );
+  }
+
+  const idemHash = options?.idempotencyKey
+    ? hashIdempotencyKey(options.idempotencyKey)
+    : undefined;
+  const requestHash = hashPayload({ pickupId, nextStatus });
+
+  if (idemHash) {
+    const existingIdem = await getGenericIdempotencyRecord<PickupMetaRecord>(
+      ddb,
+      env,
+      'PICKUP_STATUS',
+      idemHash,
+    );
+    if (existingIdem) {
+      if (existingIdem.requestHash !== requestHash) {
+        throw new AppError(
+          'CONFLICT',
+          'Idempotency-Key was already used with a different pickup status request.',
+        );
+      }
+      return { pickup: existingIdem.responseBody, replayed: true };
+    }
+  }
+
+  const pickup = await getPickupMetaById(ddb, env, pickupId);
+  if (!pickup) {
+    throw new AppError('NOT_FOUND', `Pickup ${pickupId} not found.`);
+  }
+
+  if (!ALLOWED_PICKUP_TRANSITIONS[pickup.status].includes(nextStatus)) {
+    throw new AppError(
+      'INVALID_TRANSITION',
+      `Invalid pickup transition: ${pickup.status} → ${nextStatus}.`,
+    );
+  }
+
+  const updatedPickup: PickupMetaRecord = {
+    ...pickup,
+    status: nextStatus,
+    updatedAt: timestamp,
+    version: pickup.version + 1,
+    ...(nextStatus === 'In Transit' && pickup.assignedVolunteerId
+      ? { volunteerSortKey: `In Transit#${pickup.scheduledWindowStart}` }
+      : {}),
+  };
+  if (nextStatus === 'Delivered' || nextStatus === 'Cancelled') {
+    delete updatedPickup.volunteerSortKey;
+  }
+
+  const transactItems: NonNullable<
+    ConstructorParameters<typeof TransactWriteCommand>[0]['TransactItems']
+  > = [];
+
+  if (nextStatus === 'In Transit') {
+    if (!pickup.assignedVolunteerId) {
+      throw new AppError(
+        'CONFLICT',
+        `Pickup ${pickup.code} cannot start transit without an assigned volunteer.`,
+      );
+    }
+
+    const [volunteer, shelter] = await Promise.all([
+      getVolunteerById(ddb, env, pickup.assignedVolunteerId),
+      getShelterById(ddb, env, pickup.shelterId),
+    ]);
+    if (!volunteer) {
+      throw new AppError(
+        'NOT_FOUND',
+        `Assigned volunteer ${pickup.assignedVolunteerId} not found.`,
+      );
+    }
+    if (!shelter) {
+      throw new AppError('NOT_FOUND', `Shelter ${pickup.shelterId} not found.`);
+    }
+
+    transactItems.push(
+      {
+        Update: {
+          TableName: env.pickupsTableName,
+          Key: { pickupId: pickup.pickupId, recordKey: 'META' },
+          ConditionExpression:
+            'attribute_exists(pickupId) AND #status = :claimed AND version = :expectedVersion',
+          UpdateExpression:
+            'SET #status = :inTransit, volunteerSortKey = :volSk, updatedAt = :now, version = version + :one',
+          ExpressionAttributeNames: { '#status': 'status' },
+          ExpressionAttributeValues: {
+            ':claimed': 'Claimed',
+            ':inTransit': 'In Transit',
+            ':volSk': `In Transit#${pickup.scheduledWindowStart}`,
+            ':expectedVersion': pickup.version,
+            ':now': timestamp,
+            ':one': 1,
+          },
+        },
+      },
+      {
+        Update: {
+          TableName: env.volunteersTableName,
+          Key: { volunteerId: volunteer.volunteerId },
+          ConditionExpression:
+            'attribute_exists(volunteerId) AND version = :expectedVersion',
+          UpdateExpression:
+            'SET availability = :onDelivery, lastActive = :now, updatedAt = :now, version = version + :one',
+          ExpressionAttributeValues: {
+            ':onDelivery': 'On Delivery',
+            ':expectedVersion': volunteer.version,
+            ':now': timestamp,
+            ':one': 1,
+          },
+        },
+      },
+    );
+
+    if (shelter.status !== 'Fulfilled') {
+      transactItems.push({
+        Update: {
+          TableName: env.sheltersTableName,
+          Key: { shelterId: shelter.shelterId },
+          ConditionExpression:
+            'attribute_exists(shelterId) AND #status <> :fulfilled AND version = :expectedVersion',
+          UpdateExpression:
+            'SET #status = :inTransit, updatedAt = :now, version = version + :one',
+          ExpressionAttributeNames: { '#status': 'status' },
+          ExpressionAttributeValues: {
+            ':fulfilled': 'Fulfilled',
+            ':inTransit': 'In Transit',
+            ':expectedVersion': shelter.version,
+            ':now': timestamp,
+            ':one': 1,
+          },
+        },
+      });
+    }
+
+    transactItems.push({
+      Put: {
+        TableName: env.activitiesTableName,
+        Item: buildActivityRecord({
+          type: 'status_update',
+          entityType: 'PICKUP',
+          entityId: pickup.pickupId,
+          title: `${pickup.code} is now In Transit`,
+          description: `${volunteer.name} departed ${pickup.pickupLocation} toward ${pickup.destinationShelter}.`,
+          actorId: caller.actorId,
+          actorName: caller.actorName,
+          timestamp,
+        }),
+        ConditionExpression: 'attribute_not_exists(activitySortKey)',
+      },
+    });
+  } else if (nextStatus === 'Delivered') {
+    if (!pickup.assignedVolunteerId) {
+      throw new AppError(
+        'CONFLICT',
+        `Pickup ${pickup.code} cannot be delivered without an assigned volunteer.`,
+      );
+    }
+
+    const [inventory, shelter, volunteer] = await Promise.all([
+      getInventoryByHubAndType(ddb, env, pickup.hubId, pickup.itemType),
+      getShelterById(ddb, env, pickup.shelterId),
+      getVolunteerById(ddb, env, pickup.assignedVolunteerId),
+    ]);
+
+    if (!inventory) {
+      throw new AppError(
+        'NOT_FOUND',
+        `Inventory record ${pickup.hubId}/${pickup.itemType} not found.`,
+      );
+    }
+    if (!shelter) {
+      throw new AppError('NOT_FOUND', `Shelter ${pickup.shelterId} not found.`);
+    }
+    if (!volunteer) {
+      throw new AppError(
+        'NOT_FOUND',
+        `Volunteer ${pickup.assignedVolunteerId} not found.`,
+      );
+    }
+
+    const isBlanket = pickup.itemType === 'Blanket';
+    const allocatedField = isBlanket ? 'allocatedBlankets' : 'allocatedJackets';
+    const fulfilledField = isBlanket ? 'fulfilledBlankets' : 'fulfilledJackets';
+
+    const currentAllocated = isBlanket
+      ? shelter.allocatedBlankets
+      : shelter.allocatedJackets;
+    const currentFulfilled = isBlanket
+      ? shelter.fulfilledBlankets
+      : shelter.fulfilledJackets;
+    const currentRequired = isBlanket
+      ? shelter.requiredBlankets
+      : shelter.requiredJackets;
+
+    if (inventory.reservedQuantity < pickup.unitCount) {
+      throw new AppError(
+        'INSUFFICIENT_INVENTORY',
+        `Cannot deliver ${pickup.code}: reserved inventory (${inventory.reservedQuantity}) is less than unitCount (${pickup.unitCount}).`,
+      );
+    }
+    if (currentAllocated < pickup.unitCount) {
+      throw new AppError(
+        'CONFLICT',
+        `Cannot deliver ${pickup.code}: shelter allocated demand (${currentAllocated}) is less than unitCount (${pickup.unitCount}).`,
+      );
+    }
+    if (currentFulfilled + pickup.unitCount > currentRequired) {
+      throw new AppError(
+        'CONFLICT',
+        `Delivery would exceed requested quantity for ${shelter.shelterName}.`,
+      );
+    }
+
+    const nextFulfilledBlankets = isBlanket
+      ? shelter.fulfilledBlankets + pickup.unitCount
+      : shelter.fulfilledBlankets;
+    const nextFulfilledJackets = isBlanket
+      ? shelter.fulfilledJackets
+      : shelter.fulfilledJackets + pickup.unitCount;
+    const allMet =
+      nextFulfilledBlankets >= shelter.requiredBlankets &&
+      nextFulfilledJackets >= shelter.requiredJackets;
+    const nextShelterStatus = allMet ? 'Fulfilled' : 'Partially Fulfilled';
+
+    const nextActive = Math.max(0, volunteer.activeAssignments - 1);
+    const nextWorkloadSortKey = buildWorkloadSortKey(
+      nextActive,
+      volunteer.volunteerId,
+    );
+    const nextVolunteerAvailability =
+      nextActive === 0 && volunteer.availability === 'On Delivery'
+        ? 'Available'
+        : volunteer.availability;
+
+    transactItems.push(
+      // [0] Mark pickup Delivered (blocks duplicate delivery atomically)
+      {
+        Update: {
+          TableName: env.pickupsTableName,
+          Key: { pickupId: pickup.pickupId, recordKey: 'META' },
+          ConditionExpression:
+            'attribute_exists(pickupId) AND #status = :inTransit AND version = :expectedVersion',
+          UpdateExpression:
+            'SET #status = :delivered, updatedAt = :now, version = version + :one REMOVE volunteerSortKey',
+          ExpressionAttributeNames: { '#status': 'status' },
+          ExpressionAttributeValues: {
+            ':inTransit': 'In Transit',
+            ':delivered': 'Delivered',
+            ':expectedVersion': pickup.version,
+            ':now': timestamp,
+            ':one': 1,
+          },
+        },
+      },
+      // [1] Decrement reserved inventory
+      {
+        Update: {
+          TableName: env.inventoryTableName,
+          Key: { hubId: inventory.hubId, itemType: inventory.itemType },
+          ConditionExpression:
+            'attribute_exists(hubId) AND reservedQuantity >= :units AND version = :expectedVersion',
+          UpdateExpression:
+            'SET reservedQuantity = reservedQuantity - :units, updatedAt = :now, version = version + :one',
+          ExpressionAttributeValues: {
+            ':units': pickup.unitCount,
+            ':expectedVersion': inventory.version,
+            ':now': timestamp,
+            ':one': 1,
+          },
+        },
+      },
+      // [2] Decrement allocated demand, increment fulfilled, recompute status
+      {
+        Update: {
+          TableName: env.sheltersTableName,
+          Key: { shelterId: shelter.shelterId },
+          ConditionExpression:
+            'attribute_exists(shelterId) AND #allocated >= :units AND version = :expectedVersion',
+          UpdateExpression:
+            'SET #allocated = #allocated - :units, #fulfilled = #fulfilled + :units, #status = :nextStatus, updatedAt = :now, version = version + :one',
+          ExpressionAttributeNames: {
+            '#allocated': allocatedField,
+            '#fulfilled': fulfilledField,
+            '#status': 'status',
+          },
+          ExpressionAttributeValues: {
+            ':units': pickup.unitCount,
+            ':nextStatus': nextShelterStatus,
+            ':expectedVersion': shelter.version,
+            ':now': timestamp,
+            ':one': 1,
+          },
+        },
+      },
+      // [3] Decrement volunteer workload & increment completed deliveries
+      {
+        Update: {
+          TableName: env.volunteersTableName,
+          Key: { volunteerId: volunteer.volunteerId },
+          ConditionExpression:
+            'attribute_exists(volunteerId) AND activeAssignments >= :one AND activeAssignments = :expectedActive AND version = :expectedVersion',
+          UpdateExpression:
+            'SET activeAssignments = activeAssignments - :one, completedDeliveries = completedDeliveries + :one, availability = :nextAvail, workloadSortKey = :nextWorkloadSk, lastActive = :now, updatedAt = :now, version = version + :one',
+          ExpressionAttributeValues: {
+            ':one': 1,
+            ':expectedActive': volunteer.activeAssignments,
+            ':expectedVersion': volunteer.version,
+            ':nextAvail': nextVolunteerAvailability,
+            ':nextWorkloadSk': nextWorkloadSortKey,
+            ':now': timestamp,
+          },
+        },
+      },
+      // [4] Audit event
+      {
+        Put: {
+          TableName: env.activitiesTableName,
+          Item: buildActivityRecord({
+            type: 'delivery_completed',
+            entityType: 'PICKUP',
+            entityId: pickup.pickupId,
+            title: `${pickup.code} delivered to ${pickup.destinationShelter}`,
+            description: `${pickup.bundleQuantity} ${pickup.itemType.toLowerCase()} bundles (${pickup.unitCount} units) confirmed. Shelter status: ${nextShelterStatus}.`,
+            actorId: caller.actorId,
+            actorName: caller.actorName,
+            timestamp,
+          }),
+          ConditionExpression: 'attribute_not_exists(activitySortKey)',
+        },
+      },
+    );
+  } else if (nextStatus === 'Cancelled') {
+    const [inventory, shelter] = await Promise.all([
+      getInventoryByHubAndType(ddb, env, pickup.hubId, pickup.itemType),
+      getShelterById(ddb, env, pickup.shelterId),
+    ]);
+
+    if (!inventory) {
+      throw new AppError(
+        'NOT_FOUND',
+        `Inventory record ${pickup.hubId}/${pickup.itemType} not found.`,
+      );
+    }
+    if (!shelter) {
+      throw new AppError('NOT_FOUND', `Shelter ${pickup.shelterId} not found.`);
+    }
+
+    const isBlanket = pickup.itemType === 'Blanket';
+    const allocatedField = isBlanket ? 'allocatedBlankets' : 'allocatedJackets';
+    const outstandingField = isBlanket
+      ? 'outstandingBlankets'
+      : 'outstandingJackets';
+
+    transactItems.push(
+      // [0] Cancel pickup (Pending or Claimed only)
+      {
+        Update: {
+          TableName: env.pickupsTableName,
+          Key: { pickupId: pickup.pickupId, recordKey: 'META' },
+          ConditionExpression:
+            'attribute_exists(pickupId) AND #status = :prevStatus AND version = :expectedVersion',
+          UpdateExpression:
+            'SET #status = :cancelled, updatedAt = :now, version = version + :one REMOVE volunteerSortKey',
+          ExpressionAttributeNames: { '#status': 'status' },
+          ExpressionAttributeValues: {
+            ':prevStatus': pickup.status,
+            ':cancelled': 'Cancelled',
+            ':expectedVersion': pickup.version,
+            ':now': timestamp,
+            ':one': 1,
+          },
+        },
+      },
+      // [1] Restore reserved inventory -> availableQuantity
+      {
+        Update: {
+          TableName: env.inventoryTableName,
+          Key: { hubId: inventory.hubId, itemType: inventory.itemType },
+          ConditionExpression:
+            'attribute_exists(hubId) AND reservedQuantity >= :units AND version = :expectedVersion',
+          UpdateExpression:
+            'SET availableQuantity = availableQuantity + :units, reservedQuantity = reservedQuantity - :units, updatedAt = :now, version = version + :one',
+          ExpressionAttributeValues: {
+            ':units': pickup.unitCount,
+            ':expectedVersion': inventory.version,
+            ':now': timestamp,
+            ':one': 1,
+          },
+        },
+      },
+      // [2] Restore allocated shelter demand -> outstanding demand
+      {
+        Update: {
+          TableName: env.sheltersTableName,
+          Key: { shelterId: shelter.shelterId },
+          ConditionExpression:
+            'attribute_exists(shelterId) AND #allocated >= :units AND version = :expectedVersion',
+          UpdateExpression:
+            'SET #allocated = #allocated - :units, #outstanding = #outstanding + :units, updatedAt = :now, version = version + :one',
+          ExpressionAttributeNames: {
+            '#allocated': allocatedField,
+            '#outstanding': outstandingField,
+          },
+          ExpressionAttributeValues: {
+            ':units': pickup.unitCount,
+            ':expectedVersion': shelter.version,
+            ':now': timestamp,
+            ':one': 1,
+          },
+        },
+      },
+    );
+
+    if (pickup.assignedVolunteerId) {
+      const volunteer = await getVolunteerById(
+        ddb,
+        env,
+        pickup.assignedVolunteerId,
+      );
+      if (!volunteer) {
+        throw new AppError(
+          'NOT_FOUND',
+          `Assigned volunteer ${pickup.assignedVolunteerId} not found.`,
+        );
+      }
+      const nextActive = Math.max(0, volunteer.activeAssignments - 1);
+      const nextWorkloadSortKey = buildWorkloadSortKey(
+        nextActive,
+        volunteer.volunteerId,
+      );
+      transactItems.push({
+        Update: {
+          TableName: env.volunteersTableName,
+          Key: { volunteerId: volunteer.volunteerId },
+          ConditionExpression:
+            'attribute_exists(volunteerId) AND activeAssignments >= :one AND activeAssignments = :expectedActive AND version = :expectedVersion',
+          UpdateExpression:
+            'SET activeAssignments = activeAssignments - :one, workloadSortKey = :nextWorkloadSk, lastActive = :now, updatedAt = :now, version = version + :one',
+          ExpressionAttributeValues: {
+            ':one': 1,
+            ':expectedActive': volunteer.activeAssignments,
+            ':expectedVersion': volunteer.version,
+            ':nextWorkloadSk': nextWorkloadSortKey,
+            ':now': timestamp,
+          },
+        },
+      });
+    }
+
+    transactItems.push({
+      Put: {
+        TableName: env.activitiesTableName,
+        Item: buildActivityRecord({
+          type: 'pickup_cancelled',
+          entityType: 'PICKUP',
+          entityId: pickup.pickupId,
+          title: `${pickup.code} cancelled`,
+          description: `Restored ${pickup.unitCount} ${pickup.itemType.toLowerCase()}s to ${pickup.pickupLocation} and shelter demand.`,
+          actorId: caller.actorId,
+          actorName: caller.actorName,
+          timestamp,
+        }),
+        ConditionExpression: 'attribute_not_exists(activitySortKey)',
+      },
+    });
+  }
+
+  if (idemHash) {
+    transactItems.push({
+      Put: {
+        TableName: env.pickupsTableName,
+        Item: {
+          pickupId: `IDEM#PICKUP_STATUS#${idemHash}`,
+          recordKey: 'META',
+          requestHash,
+          responseBody: updatedPickup,
+          statusCode: 200,
+          createdAt: timestamp,
+          ttl: toTtlEpochSeconds(timestamp, 1),
+        },
+        ConditionExpression:
+          'attribute_not_exists(pickupId) AND attribute_not_exists(recordKey)',
+      },
+    });
+  }
+
+  try {
+    await ddb.send(new TransactWriteCommand({ TransactItems: transactItems }));
+  } catch (err) {
+    if (isTransactionCanceledError(err)) {
+      if (idemHash) {
+        const raced = await getGenericIdempotencyRecord<PickupMetaRecord>(
+          ddb,
+          env,
+          'PICKUP_STATUS',
+          idemHash,
+        );
+        if (raced) {
+          if (raced.requestHash !== requestHash) {
+            throw new AppError(
+              'CONFLICT',
+              'Idempotency-Key was already used with a different pickup status request.',
+            );
+          }
+          return { pickup: raced.responseBody, replayed: true };
+        }
+      }
+      throw new AppError(
+        'CONFLICT',
+        `Transition ${pickup.status} → ${nextStatus} for ${pickup.code} conflicted with a concurrent update.`,
+      );
+    }
+    throw err;
+  }
+
+  return { pickup: updatedPickup, replayed: false };
 }

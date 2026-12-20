@@ -487,6 +487,593 @@ Resources:
       LogGroupName: !Sub /aws/lambda/blanket-run-claim-pickup-${Environment}
       RetentionInDays: 30
 
+  # ---------------------------------------------------------------------------
+  # Phase 2C — Inventory APIs
+  # ---------------------------------------------------------------------------
+  ListInventoryFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/listInventory.ts
+    Properties:
+      FunctionName: !Sub blanket-run-list-inventory-${Environment}
+      Handler: listInventory.handler
+      CodeUri: .
+      Policies:
+        - Statement:
+            - Sid: InventoryRead
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:Scan
+              Resource:
+                - !GetAtt InventoryTable.Arn
+                - !Sub ${InventoryTable.Arn}/index/GSI-ByDistrict
+      Events:
+        ListInventory:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunHttpApi
+            Path: /inventory
+            Method: GET
+
+  ListInventoryLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-list-inventory-${Environment}
+      RetentionInDays: 30
+
+  LogDonationFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/logDonation.ts
+    Properties:
+      FunctionName: !Sub blanket-run-log-donation-${Environment}
+      Handler: logDonation.handler
+      CodeUri: .
+      Policies:
+        - Statement:
+            - Sid: InventoryUpsert
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt InventoryTable.Arn
+            - Sid: DonationIdempotency
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+              Resource: !GetAtt PickupsTable.Arn
+            - Sid: ActivitiesAppend
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt ActivitiesTable.Arn
+      Events:
+        LogDonation:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunHttpApi
+            Path: /inventory/donations
+            Method: POST
+
+  LogDonationLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-log-donation-${Environment}
+      RetentionInDays: 30
+
+  AdjustStockFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/adjustStock.ts
+    Properties:
+      FunctionName: !Sub blanket-run-adjust-stock-${Environment}
+      Handler: adjustStock.handler
+      CodeUri: .
+      Policies:
+        - Statement:
+            - Sid: InventoryAdjust
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt InventoryTable.Arn
+            - Sid: StockIdempotency
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+              Resource: !GetAtt PickupsTable.Arn
+            - Sid: ActivitiesAppend
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt ActivitiesTable.Arn
+      Events:
+        AdjustStock:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunHttpApi
+            Path: /inventory/{hubId}/{itemType}
+            Method: PATCH
+
+  AdjustStockLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-adjust-stock-${Environment}
+      RetentionInDays: 30
+
+  # ---------------------------------------------------------------------------
+  # Phase 2C — Shelter APIs
+  # ---------------------------------------------------------------------------
+  ListSheltersFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/listShelters.ts
+    Properties:
+      FunctionName: !Sub blanket-run-list-shelters-${Environment}
+      Handler: listShelters.handler
+      CodeUri: .
+      Policies:
+        - Statement:
+            - Sid: SheltersQuery
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !Sub ${SheltersTable.Arn}/index/GSI-ByStatusPriority
+                - !Sub ${SheltersTable.Arn}/index/GSI-ByDistrict
+      Events:
+        ListShelters:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunHttpApi
+            Path: /shelters
+            Method: GET
+
+  ListSheltersLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-list-shelters-${Environment}
+      RetentionInDays: 30
+
+  CreateShelterFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/createShelter.ts
+    Properties:
+      FunctionName: !Sub blanket-run-create-shelter-${Environment}
+      Handler: createShelter.handler
+      CodeUri: .
+      Policies:
+        - Statement:
+            - Sid: ShelterCreate
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt SheltersTable.Arn
+            - Sid: ShelterIdempotency
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+              Resource: !GetAtt PickupsTable.Arn
+            - Sid: ActivitiesAppend
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt ActivitiesTable.Arn
+      Events:
+        CreateShelter:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunHttpApi
+            Path: /shelters
+            Method: POST
+
+  CreateShelterLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-create-shelter-${Environment}
+      RetentionInDays: 30
+
+  UpdateShelterFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/updateShelter.ts
+    Properties:
+      FunctionName: !Sub blanket-run-update-shelter-${Environment}
+      Handler: updateShelter.handler
+      CodeUri: .
+      Policies:
+        - Statement:
+            - Sid: ShelterUpdate
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt SheltersTable.Arn
+            - Sid: ActivitiesAppend
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt ActivitiesTable.Arn
+      Events:
+        UpdateShelter:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunHttpApi
+            Path: /shelters/{shelterId}
+            Method: PATCH
+
+  UpdateShelterLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-update-shelter-${Environment}
+      RetentionInDays: 30
+
+  # ---------------------------------------------------------------------------
+  # Phase 2C — Pickup Lifecycle APIs
+  # ---------------------------------------------------------------------------
+  ReleasePickupFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/releasePickup.ts
+    Properties:
+      FunctionName: !Sub blanket-run-release-pickup-${Environment}
+      Handler: releasePickup.handler
+      CodeUri: .
+      Policies:
+        - Statement:
+            - Sid: PickupRelease
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt PickupsTable.Arn
+            - Sid: VolunteerDecrement
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt VolunteersTable.Arn
+            - Sid: ActivitiesAppend
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt ActivitiesTable.Arn
+      Events:
+        ReleasePickup:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunHttpApi
+            Path: /pickups/{pickupId}/release
+            Method: POST
+
+  ReleasePickupLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-release-pickup-${Environment}
+      RetentionInDays: 30
+
+  UpdatePickupStatusFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/updatePickupStatus.ts
+    Properties:
+      FunctionName: !Sub blanket-run-update-pickup-status-${Environment}
+      Handler: updatePickupStatus.handler
+      CodeUri: .
+      Policies:
+        - Statement:
+            - Sid: PickupLifecycle
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt PickupsTable.Arn
+            - Sid: InventoryAdjust
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt InventoryTable.Arn
+            - Sid: ShelterUpdate
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt SheltersTable.Arn
+            - Sid: VolunteerUpdate
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt VolunteersTable.Arn
+            - Sid: ActivitiesAppend
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt ActivitiesTable.Arn
+      Events:
+        UpdatePickupStatus:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunHttpApi
+            Path: /pickups/{pickupId}/status
+            Method: POST
+
+  UpdatePickupStatusLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-update-pickup-status-${Environment}
+      RetentionInDays: 30
+
+  # ---------------------------------------------------------------------------
+  # Phase 2C — Volunteer APIs
+  # ---------------------------------------------------------------------------
+  ListVolunteersFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/listVolunteers.ts
+    Properties:
+      FunctionName: !Sub blanket-run-list-volunteers-${Environment}
+      Handler: listVolunteers.handler
+      CodeUri: .
+      Policies:
+        - Statement:
+            - Sid: VolunteersQuery
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !Sub ${VolunteersTable.Arn}/index/GSI-ByAvailability
+      Events:
+        ListVolunteers:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunHttpApi
+            Path: /volunteers
+            Method: GET
+
+  ListVolunteersLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-list-volunteers-${Environment}
+      RetentionInDays: 30
+
+  GetVolunteerMeFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/getVolunteerMe.ts
+    Properties:
+      FunctionName: !Sub blanket-run-get-volunteer-me-${Environment}
+      Handler: getVolunteerMe.handler
+      CodeUri: .
+      Policies:
+        - Statement:
+            - Sid: VolunteerBySub
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !Sub ${VolunteersTable.Arn}/index/GSI-ByCognitoSub
+            - Sid: VolunteerPickups
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !Sub ${PickupsTable.Arn}/index/GSI-ByVolunteer
+      Events:
+        GetVolunteerMe:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunHttpApi
+            Path: /volunteers/me
+            Method: GET
+
+  GetVolunteerMeLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-get-volunteer-me-${Environment}
+      RetentionInDays: 30
+
+  UpdateVolunteerAvailabilityFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/updateVolunteerAvailability.ts
+    Properties:
+      FunctionName: !Sub blanket-run-update-volunteer-avail-${Environment}
+      Handler: updateVolunteerAvailability.handler
+      CodeUri: .
+      Policies:
+        - Statement:
+            - Sid: VolunteerUpdate
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt VolunteersTable.Arn
+            - Sid: ActivitiesAppend
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt ActivitiesTable.Arn
+      Events:
+        UpdateVolunteerAvailability:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunHttpApi
+            Path: /volunteers/{volunteerId}/availability
+            Method: PATCH
+
+  UpdateVolunteerAvailabilityLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-update-volunteer-avail-${Environment}
+      RetentionInDays: 30
+
+  # ---------------------------------------------------------------------------
+  # Phase 2C — Activities & Dashboard APIs
+  # ---------------------------------------------------------------------------
+  ListActivitiesFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/listActivities.ts
+    Properties:
+      FunctionName: !Sub blanket-run-list-activities-${Environment}
+      Handler: listActivities.handler
+      CodeUri: .
+      Policies:
+        - Statement:
+            - Sid: ActivitiesQuery
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !GetAtt ActivitiesTable.Arn
+                - !Sub ${ActivitiesTable.Arn}/index/GSI-ByEntity
+      Events:
+        ListActivities:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunHttpApi
+            Path: /activities
+            Method: GET
+
+  ListActivitiesLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-list-activities-${Environment}
+      RetentionInDays: 30
+
+  DashboardSummaryFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/getDashboardSummary.ts
+    Properties:
+      FunctionName: !Sub blanket-run-dashboard-summary-${Environment}
+      Handler: getDashboardSummary.handler
+      CodeUri: .
+      Policies:
+        - Statement:
+            - Sid: InventoryRead
+              Effect: Allow
+              Action:
+                - dynamodb:Scan
+              Resource: !GetAtt InventoryTable.Arn
+            - Sid: SheltersQuery
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !Sub ${SheltersTable.Arn}/index/GSI-ByStatusPriority
+            - Sid: PickupsCount
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !Sub ${PickupsTable.Arn}/index/GSI-ByStatusPriority
+            - Sid: VolunteersQuery
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !Sub ${VolunteersTable.Arn}/index/GSI-ByAvailability
+            - Sid: ActivitiesQuery
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !GetAtt ActivitiesTable.Arn
+      Events:
+        GetDashboardSummary:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunHttpApi
+            Path: /dashboard/summary
+            Method: GET
+
+  DashboardSummaryLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/blanket-run-dashboard-summary-${Environment}
+      RetentionInDays: 30
+
 Outputs:
   HttpApiUrl:
     Description: Base URL for the Blanket Run HTTP API
